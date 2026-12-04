@@ -157,6 +157,70 @@ test('confirmed external reports distinguish in-transit from already arrived and
   assert.ok(run.position(WATER).positions.every(row => row.quality === 'stale'));
 });
 
+test('a draft from before a sale cannot restore a stale shelf quantity, including during saved command replay', () => {
+  const run = flow();
+  const sessionId = 'sale-count';
+  run.send({ type: 'start-inventory', storeId: A, sessionId, scope: 'full', targetIds: [], commandId: 'sale-count-start' });
+  const shelf = { skuId: WATER, target: { scope: 'location', locationId: 'LOC-001' }, quantity: 12, source: 'manual' } as const;
+  run.send({ type: 'record-inventory', storeId: A, sessionId, commandId: 'before-sale', readings: [shelf] });
+  const oldId = run.ledger().sessions[0].observations[0].observationId;
+  run.send({ type: 'advance-clock', commandId: 'sale-day', targetTime: baselineTime + dayMs });
+  run.action({ type: 'record-sale', storeId: A, skuId: WATER, units: 12, saleId: 'water-sale' });
+  assert.equal(run.position(WATER).total.quantity, 6);
+  run.send({ type: 'record-inventory', storeId: A, sessionId, commandId: 'tea-count', readings: [
+    { skuId: TEA, target: { scope: 'location', locationId: 'LOC-001' }, quantity: 25, source: 'manual' },
+  ] });
+  const teaId = run.ledger().sessions[0].observations[1].observationId;
+  const command = { type: 'confirm-inventory', storeId: A, sessionId, commandId: 'old-confirm',
+    observationIds: [oldId, teaId], completeSkuIds: [], activateSkuIds: [] } satisfies Command;
+  const rejected = dispatchCommand(run.state(), command);
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.state, run.state());
+  assert.equal(run.position(WATER).positions.find(row => row.scope === 'location' && row.locationId === 'LOC-001')?.quantity, null);
+  assert.equal(run.ledger().sessions[0].observations[0].confirmed, false);
+
+  const storage = new Map<string, string>();
+  const api = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) };
+  saveDemoSession(api, { storeId: A, commands: [...run.commands, command], business: run.state() });
+  const restored = loadDemoSession(api);
+  const ledger = restored.business.stores[0];
+  assert.equal(ledger.inventory.find(row => row.skuId === WATER)?.total.quantity, 6);
+  assert.equal(ledger.sales.find(row => row.eventId === 'water-sale')?.units, 12);
+  assert.deepEqual(ledger.sessions[0].observations.map(row => [row.observationId, row.confirmed]), [[oldId, false], [teaId, true]]);
+  assert.deepEqual(ledger.sessions[0].confirmations[0].observationIds, [teaId]);
+
+  run.send({ type: 'record-inventory', storeId: A, sessionId, commandId: 'fresh-shelf', readings: [{ ...shelf, quantity: 6 }] });
+  run.send({ ...command, commandId: 'fresh-confirm', observationIds: run.ledger().sessions[0].observations.map(row => row.observationId) });
+  assert.equal(run.position(WATER).total.quantity, 6);
+  assert.equal(run.position(WATER).positions.find(row => row.scope === 'location' && row.locationId === 'LOC-001')?.quantity, 6);
+});
+
+test('a receipt invalidates earlier count drafts in the same simulation instant but allows a recount', () => {
+  const run = flow();
+  const sessionId = 'receipt-count';
+  const order = orderWater(run);
+  run.action({ type: 'start-delivery', storeId: A, orderId: order.orderId });
+  run.send({ type: 'start-inventory', storeId: A, sessionId, scope: 'focus', targetIds: [WATER], commandId: 'receipt-count-start' });
+  const shelf = { skuId: WATER, target: { scope: 'location', locationId: 'LOC-001' }, quantity: 12, source: 'manual' } as const;
+  const total = { skuId: WATER, target: { scope: 'total' }, quantity: 18, source: 'manual' } as const;
+  run.send({ type: 'record-inventory', storeId: A, sessionId, commandId: 'before-receipt', readings: [shelf, total] });
+  run.action({ type: 'record-receipt', storeId: A, orderId: order.orderId, receiptId: 'same-time-receipt', lines: [{ skuId: WATER, units: 24 }] });
+  const confirm = (commandId: string, observationIds: string[]) => ({ type: 'confirm-inventory', storeId: A, sessionId, commandId,
+    observationIds, completeSkuIds: [], activateSkuIds: [] } satisfies Command);
+  for (const observation of run.ledger().sessions[0].observations) {
+    const rejected = dispatchCommand(run.state(), confirm('old-' + observation.observationId, [observation.observationId]));
+    assert.equal(rejected.status, 'rejected');
+    assert.equal(rejected.state, run.state());
+  }
+  assert.deepEqual(waterSnapshot(run), [42, 48]);
+  assert.equal(run.state().clock.now, baselineTime);
+  run.send({ type: 'record-inventory', storeId: A, sessionId, commandId: 'after-receipt', readings: [{ ...shelf, quantity: 36 }, { ...total, quantity: 42 }] });
+  run.send(confirm('recount-confirm', run.ledger().sessions[0].observations.map(row => row.observationId)));
+  assert.deepEqual(waterSnapshot(run), [42, 48]);
+  assert.equal(run.position(WATER).total.quality, 'effective');
+  assert.equal(run.ledger().receipts.at(-1)?.receiptId, 'same-time-receipt');
+});
+
 function verifyTea(run: ReturnType<typeof flow>) {
   run.send({ type: 'start-inventory', storeId: B, sessionId: 'tea', scope: 'focus', targetIds: [TEA], commandId: 'ti1' });
   run.send({ type: 'record-inventory', storeId: B, sessionId: 'tea', commandId: 'ti2', readings: [

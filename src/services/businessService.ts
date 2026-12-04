@@ -1,6 +1,6 @@
 import type { BusinessState } from '../domain/businessState';
 import type { BusinessEvent, Command, FulfillmentCommand, PendingEvent } from '../domain/events';
-import type { SkuId } from '../domain/types';
+import type { InventoryObservation, SkuId } from '../domain/types';
 import { changeDecision, refreshDecisionState } from '../domain/decisionCommands.ts';
 import { refreshIssues } from '../domain/diagnosis.ts';
 import { changeFulfillment, isOpenOrder, remainingUnits } from '../domain/fulfillment.ts';
@@ -13,7 +13,8 @@ const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
 
 type CommandResult =
   | { status: 'applied'; state: BusinessState; events: BusinessEvent[] }
-  | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string; incompleteSkuId?: SkuId };
+  | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string; incompleteSkuId?: SkuId;
+    staleObservations?: InventoryObservation[] };
 
 function appendEvent(state: BusinessState, event: BusinessEvent): BusinessState {
   return { ...state, clock: { ...state.clock, processedEventIds: [...state.clock.processedEventIds, event.eventId] }, events: [...state.events, event] };
@@ -136,7 +137,7 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       const ledger = state.stores.find(row => row.store.storeId === storeId);
       if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
       const update = updateInventorySession(ledger, command, state.products, locationOptions(ledger), now, eventId);
-      if ('reason' in update) return { status: 'rejected', state, events: [], reason: update.reason, incompleteSkuId: update.incompleteSkuId };
+      if ('reason' in update) return { status: 'rejected', state, events: [], ...update };
       const next = update.confirmation ? refreshDecisionState(refreshIssues(recordVerificationResult(update.ledger, sessionId, eventId), state.products, now), state)
         : command.type === 'start-inventory' ? startInventoryTask(update.ledger, update.ledger.sessions.at(-1)!, eventId, now) : update.ledger;
       const header = { ...metadata, storeId, actor: 'owner' as const, occurredAt: now, entityRefs: [storeId, sessionId] };

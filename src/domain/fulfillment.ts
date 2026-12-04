@@ -24,6 +24,7 @@ function receiptInventory(ledger: StoreLedger, order: Order, received: Receipt['
     };
     const item: LedgerItem = {
       skuId, book: previous?.book ?? seed, batches: previous?.batches ?? [],
+      lastStockMovement: { at: now, ledgerVersion: seed.ledgerVersion },
       positions: (previous?.positions ?? []).map(position => position.quantity === null ? position :
         { ...position, quantity: null, quality: 'stale', updatedAt: now, eventId, ledgerVersion: seed.ledgerVersion }),
       total: base === null ? previousTotal ?? seed :
@@ -88,7 +89,8 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
       remaining -= sold;
       return { ...batch, quantity: batch.quantity - sold };
     });
-    const next: LedgerItem = { ...stock, batches, total: { ...total, quantity: total.quantity - units, quality: 'estimated',
+    const next: LedgerItem = { ...stock, batches, lastStockMovement: { at: now, ledgerVersion: version },
+      total: { ...total, quantity: total.quantity - units, quality: 'estimated',
       source: 'pos', observedAt: now, updatedAt: now, ledgerVersion: version, eventId },
     positions: stock.positions.map(row => row.quantity === null ? row :
       { ...row, quantity: null, quality: 'stale', updatedAt: now, ledgerVersion: version, eventId }) };
@@ -159,7 +161,9 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
         ...row, quantity: row.quantity! + (row === from ? -units : units), source: 'shelf-transfer' as const,
         observedAt: now, updatedAt: now, eventId, ledgerVersion: version,
       }));
-      next = { ...next, ledgerVersion: version, inventory: ledger.inventory.map(row => row === item ? { ...row, positions, batches } : row) };
+      next = { ...next, ledgerVersion: version, inventory: ledger.inventory.map(row => row === item ? {
+        ...row, positions, batches, lastStockMovement: { at: now, ledgerVersion: version },
+      } : row) };
     }
     if (task.type === 'quarantine') {
       const item = ledger.inventory.find(row => row.skuId === task.payload.skuId);

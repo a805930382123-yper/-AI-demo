@@ -168,6 +168,16 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
     }
     if (!command) return fresh;
     let result = dispatchCommand(business, command);
+    // Earlier R4 builds could confirm observations predating a stock movement. Keep those observations in the draft.
+    if (command.type === 'confirm-inventory' && result.status === 'rejected' && result.staleObservations) {
+      const staleIds = new Set(result.staleObservations.map(row => row.observationId));
+      const staleSkuIds = new Set(result.staleObservations.map(row => row.skuId));
+      const observationIds = command.observationIds.filter(id => !staleIds.has(id));
+      if (!observationIds.length) continue;
+      command = { ...command, observationIds, completeSkuIds: command.completeSkuIds.filter(id => !staleSkuIds.has(id)),
+        activateSkuIds: command.activateSkuIds.filter(id => !staleSkuIds.has(id)) };
+      result = dispatchCommand(business, command);
+    }
     // Earlier R2 builds accepted a complete total while discarding explicitly unknown positions.
     while (command.type === 'confirm-inventory' && result.status === 'rejected' && result.incompleteSkuId) {
       const incompleteSkuId = result.incompleteSkuId;

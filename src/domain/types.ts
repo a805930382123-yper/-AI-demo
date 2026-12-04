@@ -88,6 +88,7 @@ export interface LedgerItem {
   total: InventoryFact;
   positions: InventoryFact[];
   batches: InventoryBatch[];
+  lastStockMovement?: { at: number; ledgerVersion: number };
 }
 
 export interface InventoryObservation {
@@ -96,11 +97,12 @@ export interface InventoryObservation {
   target: InventoryScope;
   quantity: number | null;
   observedAt: number;
+  recordedLedgerVersion: number;
   source: 'manual' | 'text' | 'voice' | 'barcode' | 'photo';
   confirmed: boolean;
 }
 
-export type InventoryReading = Omit<InventoryObservation, 'observationId' | 'confirmed' | 'observedAt'> & { observedAt?: number };
+export type InventoryReading = Omit<InventoryObservation, 'observationId' | 'confirmed' | 'observedAt' | 'recordedLedgerVersion'> & { observedAt?: number };
 
 export interface InventoryConfirmation {
   eventId: string;

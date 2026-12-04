@@ -6,7 +6,7 @@ import type {
 
 type InventoryChange =
   | { ledger: StoreLedger; confirmation?: InventoryConfirmation }
-  | { reason: string; incompleteSkuId?: SkuId };
+  | { reason: string; incompleteSkuId?: SkuId; staleObservations?: InventoryObservation[] };
 
 function sameTarget(a: InventoryScope, b: InventoryScope) {
   return a.scope === 'location' ? b.scope === 'location' && a.locationId === b.locationId : b.scope === 'total';
@@ -60,7 +60,8 @@ export function updateInventorySession(
       if (quantity !== null && (!Number.isSafeInteger(quantity) || quantity < 0)) return { reason: '数量必须为非负整数。' };
       if (!Number.isSafeInteger(observedAt) || observedAt < 0 || observedAt > now) return { reason: '采集时间超出当前模拟时间。' };
       observations = observations.filter(row => row.confirmed || row.skuId !== skuId || !sameTarget(row.target, target));
-      observations.push({ skuId, target, quantity, source, observedAt, observationId: `${eventId}-${index}`, confirmed: false });
+      observations.push({ skuId, target, quantity, source, observedAt, recordedLedgerVersion: ledger.ledgerVersion,
+        observationId: `${eventId}-${index}`, confirmed: false });
     }
     const session = { ...existing, observations, unmatched: [...new Set([...existing.unmatched, ...(command.unmatched ?? [])])] };
     return { ledger: replaceSession(ledger, session) };
@@ -70,6 +71,12 @@ export function updateInventorySession(
   const observations = existing.observations.filter(row => chosen.has(row.observationId) && !row.confirmed);
   const unsubmitted = existing.observations.filter(row => !chosen.has(row.observationId) && !row.confirmed);
   if (!observations.length || observations.length !== chosen.size) return { reason: '请勾选尚未提交的观察记录。' };
+  const staleObservations = observations.filter(row => {
+    const movement = ledger.inventory.find(item => item.skuId === row.skuId)?.lastStockMovement;
+    return movement && (row.observedAt < movement.at ||
+      (row.observedAt === movement.at && row.recordedLedgerVersion < movement.ledgerVersion));
+  });
+  if (staleObservations.length) return { reason: '观察录入后库存已变动，请重新盘点或取消勾选旧记录。', staleObservations };
   const recordedSkuIds = new Set(observations.map(row => row.skuId));
   if ([...command.completeSkuIds, ...command.activateSkuIds].some(skuId => !recordedSkuIds.has(skuId))) {
     return { reason: '补齐位置或确认在售前，请提交同一商品的观察。' };
@@ -141,7 +148,7 @@ export function updateInventorySession(
       return { reason: '实盘低于该范围内已核实批次数量，请复核实盘与批次。' };
     }
 
-    const next: LedgerItem = { skuId, book, total, positions, batches };
+    const next: LedgerItem = { ...previous, skuId, book, total, positions, batches };
     if (previous) inventory[inventory.indexOf(previous)] = next;
     else inventory.push(next);
     const effective = total.quality === 'effective' ? total.quantity : null;
