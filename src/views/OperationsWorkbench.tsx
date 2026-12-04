@@ -13,27 +13,26 @@ export const money = (cents: number) => `¥${(cents / 100).toLocaleString('zh-CN
 const planLabel = { draft: '草稿', published: '已发布', withdrawn: '已撤回', running: '执行中', ended: '已结束', expired: '已过期' };
 const matchLabel = { eligible: '适配', pending: '待核验', excluded: '排除' };
 const responseLabel = { unseen: '待查看', viewed: '已查看', accepted: '已采纳', declined: '已拒绝' };
+export type OperationsTab = 'overview' | 'opportunity' | 'resource' | 'plans' | 'assets' | 'permissions';
 
-export default function OperationsWorkbench({ state, execute, onStore }: {
+export default function OperationsWorkbench({ state, execute, onStore, tab, onTab }: {
   state: BusinessState; execute: ExecuteCommand; onStore: (storeId: StoreId) => void;
+  tab: OperationsTab; onTab: (tab: OperationsTab) => void;
 }) {
-  const [tab, setTab] = useState<'overview' | 'opportunity' | 'resource' | 'plans' | 'assets'>('overview');
   const [region, setRegion] = useState('');
+  const [format, setFormat] = useState('');
+  const [dataCondition, setDataCondition] = useState('');
   const [selectedPlan, setSelectedPlan] = useState<string>();
-  const tabs = { overview: '运营总览', opportunity: '经营机会中心', resource: '资源池', plans: '计划管理', assets: '门店与参照样本' } as const;
+  const tabs = { overview: '运营总览', opportunity: '经营机会', resource: '资源与策略', plans: '执行与成效', assets: '门店资产', permissions: '数据与权限' } as const;
   const overview = platformOverview(state);
   const resources = state.resources.filter(row => tab !== 'opportunity' || (row.initialPacks &&
     (latestResourcePlan(state.plans, row.resourceId) || matchResource(state, row).some(match => match.status === 'eligible'))));
   const draft = (resource: PlatformResource, previous?: PlatformPlan) => {
     if (execute({ type: 'draft-platform-plan', resourceId: resource.resourceId, origin: previous?.origin ?? (tab === 'opportunity' ? 'opportunity' : 'resource'),
-      planId: previous?.planId, revision: previous?.revision, commandId: operationsId() })) setTab('plans');
+      planId: previous?.planId, revision: previous?.revision, commandId: operationsId() })) onTab('plans');
   };
   return <section aria-label="彩华运营工作台">
-    <div className="fact-overview"><h2>彩华运营工作台</h2></div>
-    <nav className="r2-tabs" aria-label="运营栏目">
-      {Object.entries(tabs).map(([key, name]) => <button type="button" className="button secondary small" key={key}
-        aria-pressed={tab === key} onClick={() => setTab(key as keyof typeof tabs)}>{name}</button>)}
-    </nav>
+    <div className="fact-overview"><h2>{tabs[tab]}</h2></div>
     {tab === 'overview' && <>
       <dl className="r5-metrics">
         <div><dt>授权接入门店</dt><dd>{overview.connected}</dd></div><div><dt>已实际操作门店</dt><dd>{overview.active}</dd></div>
@@ -44,7 +43,7 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
       <details className="r4-panel"><summary>门店采购需求</summary>{overview.purchaseDemand.map(rec => <p key={rec.recommendationId}>
         {rec.title} · {rec.purchase!.recommendedPacks} 箱 · {money(rec.purchase!.amountCents)} · {rec.recommendationId}
       </p>)}</details>
-      <button className="button secondary small" onClick={() => setTab('plans')}>查看计划漏斗</button>
+      <button className="button secondary small" onClick={() => onTab('plans')}>查看计划漏斗</button>
     </>}
     {(tab === 'opportunity' || tab === 'resource') && <>
       {resources.length === 0 && <p className="fact-empty">暂无符合条件的经营机会。</p>}
@@ -55,7 +54,7 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
           <p>{resource.resourceId} · {resource.conditions}</p>
           {(resource.initialPacks || resource.expansion === 'P2') && <>
             <MatchRows matches={platformMatchDetails(state, resource, matchResource(state, resource))} />
-            {existing ? <button className="button secondary small" onClick={() => { setSelectedPlan(existing.planId); setTab('plans'); }}>查看已有计划</button> :
+            {existing ? <button className="button secondary small" onClick={() => { setSelectedPlan(existing.planId); onTab('plans'); }}>查看已有计划</button> :
               <button className="button primary small" onClick={() => draft(resource)}>创建计划草稿</button>}
           </>}
         </details>;
@@ -71,12 +70,20 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
       })}
     </>}
     {tab === 'assets' && <>
-      <label className="r2-field">按区域筛选<select value={region} onChange={event => setRegion(event.target.value)}>
-        <option value="">全部区域</option>{[...new Set([...state.stores.map(row => row.store.region), ...state.peerSamples.map(row => row.region)])].map(row =>
-          <option key={row}>{row}</option>)}
-      </select></label>
+      <div className="r6-filters">
+        <label className="r2-field">按区域筛选<select value={region} onChange={event => setRegion(event.target.value)}>
+          <option value="">全部区域</option>{[...new Set([...state.stores.map(row => row.store.region), ...state.peerSamples.map(row => row.region)])].map(row => <option key={row}>{row}</option>)}
+        </select></label>
+        <label className="r2-field">按业态筛选<select value={format} onChange={event => setFormat(event.target.value)}>
+          <option value="">全部业态</option>{[...new Set(state.stores.map(row => row.store.format))].map(row => <option key={row}>{row}</option>)}
+        </select></label>
+        <label className="r2-field">按数据条件筛选<select value={dataCondition} onChange={event => setDataCondition(event.target.value)}>
+          <option value="">全部数据条件</option><option value="ready">有效货盘</option><option value="onboarding">待完善或授权</option>
+        </select></label>
+      </div>
       <h3>可操作门店 · {state.stores.length} 家</h3>
-      {state.stores.filter(row => row.store.authorization.length && (!region || row.store.region === region)).map(row => {
+      {state.stores.filter(row => row.store.authorization.length && (!region || row.store.region === region) && (!format || row.store.format === format) &&
+        (!dataCondition || (dataCondition === 'ready') === (row.store.authorization.includes('ledger') && row.inventory.some(item => item.total.quality === 'effective')))).map(row => {
         const facts = selectStoreFacts(state, row.store.storeId, 'admin');
         return <details className="r4-panel" key={row.store.storeId}><summary>{row.store.name} · {row.store.region}</summary>
           <p>{row.store.storeId} · {row.store.format} · {row.store.areaM2} ㎡</p>
@@ -90,9 +97,20 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
         const result = peerBenchmark(state, product.skuId, '社区便利店');
         return <p key={product.skuId}>{product.name} · 经营 {result.operated.length}/{result.total} · 周销量中位数 {result.median ?? '—'} {product.retailUnit}</p>;
       })}
-      <details className="r4-panel"><summary>样本数据</summary>{state.peerSamples.filter(row => !region || row.region === region).map(row =>
+      <details className="r4-panel"><summary>样本数据</summary>{state.peerSamples.filter(row => (!region || row.region === region) && (!format || row.format === format)).map(row =>
         <p className="r4-simple" key={row.sampleId}>{row.sampleId} · {row.source === 'internal' ? '内部' : '外部'} · {row.region} · {row.format} · {row.areaM2} ㎡ · {row.observations.map(item =>
           `${state.products.find(product => product.skuId === item.skuId)?.name} ${item.operated ? (item.weeklyUnits ?? '未知') + '／周' : '未经营'}`).join(' · ')}</p>)}</details>
+    </>}
+    {tab === 'permissions' && <>
+      <p className="fact-empty">模拟授权由门店在「我的」修改。已撤回范围会从彩华明细和相关指标中移除。</p>
+      {state.stores.filter(row => row.store.authorization.length > 0).map(row => {
+        const facts = selectStoreFacts(state, row.store.storeId, 'admin');
+        return <article className="r4-panel" key={row.store.storeId}><h3>{row.store.name}</h3>
+          <p>运营 {facts.canSeeOperations ? '已授权' : '未授权'} · 货盘 {facts.canSeeLedger ? '已授权' : '未授权'} · 采购 {facts.canSeePurchase ? '已授权' : '未授权'} · 建档 {facts.canSeeOnboarding ? '已授权' : '未授权'}</p>
+          <p>{facts.canSeeLedger ? `${row.store.dataSources.join('、') || '暂无'} · 已核实 ${facts.effectiveCount} 款` :
+            facts.canSeeOnboarding ? '仅显示授权的建档状态。' : '当前不可读取建档状态。'}</p>
+        </article>;
+      })}
     </>}
   </section>;
 }

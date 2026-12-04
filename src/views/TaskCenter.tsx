@@ -9,6 +9,7 @@ import type { ExecuteCommand } from './InventoryWorkbench';
 import './task-center.css';
 
 const tabs = { suggestions: '待确认建议', purchase: '采购与订单', shop: '店内任务', verification: '库存核验', activity: '活动与试卖', followup: '跟进复核', history: '执行历史' };
+export type TaskTab = keyof typeof tabs;
 const orderLabels: Record<Order['status'], string> = { confirmed: '已确认', shipping: '配送中', partial: '部分收货', completed: '已结清', cancelled: '已取消', exception: '缺货待补' };
 const taskLabels: Record<Task['status'], string> = { pending: '待执行', working: '进行中', completed: '已完成', waiting: '等待前置条件', failed: '失败', cancelled: '已取消' };
 const taskNames: Record<string, string> = { purchase: '采购确认', verification: '库存核验', 'shelf-transfer': '从后仓补架', 'pause-review': '暂停进货复核',
@@ -16,11 +17,13 @@ const taskNames: Record<string, string> = { purchase: '采购确认', verificati
 const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
 
-export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false, canSeePurchase = true }: {
+export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false, canSeePurchase = true,
+  initialTab, taskId }: {
   ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; now: number;
   execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean; canSeePurchase?: boolean;
+  initialTab?: TaskTab; taskId?: string;
 }) {
-  const [tab, setTab] = useState<keyof typeof tabs>(limited ? 'purchase' : 'suggestions');
+  const [tab, setTab] = useState<TaskTab>(initialTab ?? (limited ? 'purchase' : 'suggestions'));
   const { tasks, store } = ledger;
   const inScope = (task: Task) => limited ? task.type === 'purchase' : canSeePurchase || !['purchase', 'trial'].includes(task.type);
   const subset = tasks.filter(task => inScope(task) &&
@@ -50,7 +53,8 @@ export default function TaskCenter({ ledger, products, events, now, execute, onV
     </>}
     {tab === 'shop' && execute && <SaleForm ledger={ledger} products={products} execute={execute} />}
     {tab !== 'suggestions' && subset.length === 0 && <p className="fact-empty">当前栏目没有{tab === 'history' ? '已结束' : '待处理'}任务。</p>}
-    {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify} />)}
+    {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify}
+      focused={task.taskId === taskId} />)}
     {tab === 'history' && <>
       {canSeePurchase && <details className="r4-panel"><summary>收货记录</summary>
         {!ledger.receipts.length && <p>暂无收货。</p>}
@@ -148,8 +152,8 @@ function OrderCard({ order, ledger, products, now, execute }: {
   </details>;
 }
 
-function TaskCard({ task, ledger, products, now, execute, onVerify }: {
-  task: Task; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void;
+function TaskCard({ task, ledger, products, now, execute, onVerify, focused }: {
+  task: Task; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; focused: boolean;
 }) {
   const [note, setNote] = useState('');
   const product = products.find(row => row.skuId === task.payload.skuId);
@@ -159,7 +163,7 @@ function TaskCard({ task, ledger, products, now, execute, onVerify }: {
   const due = task.type === 'trial' || task.type === 'pause-review';
   const active = task.status === 'pending' || task.status === 'working';
   const action = (type: 'start-task' | 'complete-task') => execute?.({ type, storeId, taskId, commandId: nextId() });
-  return <details className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type}>
+  return <details className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type} open={focused || undefined}>
     <summary><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span>{taskLabels[task.status]}</span></summary>
     <small>任务编号 {taskId}</small>
     <p>计划时间 {formatSimulationTime(task.dueAt)}</p>

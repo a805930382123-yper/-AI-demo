@@ -6,12 +6,14 @@ import { locationOptions } from '../fixtures/locations.ts';
 import { dispatchCommand } from './businessService.ts';
 
 export const demoStorageKey = 'yuehe-retail-demo-v2';
+export const previousDemoStorageKey = `${demoStorageKey}-previous`;
 const schemaVersion = 1;
 
 export interface DemoSession {
   business: BusinessState;
   storeId: StoreId;
   commands: Command[];
+  checkpointId?: string;
 }
 
 export function initialDemoSession(): DemoSession {
@@ -19,12 +21,12 @@ export function initialDemoSession(): DemoSession {
   return { business, storeId: business.stores[0].store.storeId, commands: [] };
 }
 
-export function serializeDemoSession({ storeId, commands }: DemoSession) {
-  return JSON.stringify({ schemaVersion, fixtureVersion, storeId, commands });
+export function serializeDemoSession({ storeId, commands, checkpointId }: DemoSession) {
+  return JSON.stringify({ schemaVersion, fixtureVersion, storeId, commands, checkpointId });
 }
 
-export function saveDemoSession(storage: Pick<Storage, 'setItem'>, session: DemoSession) {
-  storage.setItem(demoStorageKey, serializeDemoSession(session));
+export function saveDemoSession(storage: Pick<Storage, 'setItem'>, session: DemoSession, key = demoStorageKey) {
+  storage.setItem(key, serializeDemoSession(session));
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -174,11 +176,11 @@ function parseInventoryCommand(input: Record<string, unknown>, business: Busines
   return null;
 }
 
-export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession {
+export function loadDemoSession(storage: Pick<Storage, 'getItem'>, key = demoStorageKey): DemoSession {
   const fresh = initialDemoSession();
   let saved: unknown;
   try {
-    const raw = storage.getItem(demoStorageKey);
+    const raw = storage.getItem(key);
     if (raw === null) return fresh;
     saved = JSON.parse(raw);
   } catch {
@@ -228,5 +230,5 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
     if (result.status === 'applied') commands.push(command);
   }
   const storeId = business.stores.find(({ store }) => store.storeId === saved.storeId)?.store.storeId ?? fresh.storeId;
-  return { business, storeId, commands };
+  return { business, storeId, commands, ...(typeof saved.checkpointId === 'string' ? { checkpointId: saved.checkpointId } : {}) };
 }

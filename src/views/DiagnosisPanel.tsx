@@ -8,8 +8,8 @@ const statuses: Record<Issue['status'], string> = {
   pending: '待核实', confirmed: '已确认', working: '处理中', 'follow-up': '待复核', resolved: '已解决', excluded: '已排除',
 };
 
-function IssueCard({ issue, onVerify }: { issue: Issue; onVerify?: (skuId: SkuId) => void }) {
-  return <details className="fact-row r2-issue" data-issue-id={issue.issueId}>
+function IssueCard({ issue, onVerify, focused }: { issue: Issue; onVerify?: (skuId: SkuId) => void; focused: boolean }) {
+  return <details className="fact-row r2-issue" data-issue-id={issue.issueId} open={focused || undefined}>
     <summary><strong>{issue.title}</strong><small>{statuses[issue.status]}</small></summary>
     <div className="fact-values">
       <p>{issue.detail}</p>
@@ -21,11 +21,12 @@ function IssueCard({ issue, onVerify }: { issue: Issue; onVerify?: (skuId: SkuId
   </details>;
 }
 
-export function DiagnosisPanel({ ledger, facts, onVerify }: {
+export function DiagnosisPanel({ ledger, facts, onVerify, initialArea, issueId }: {
   ledger: StoreLedger; facts: ReturnType<typeof selectStoreFacts>; onVerify?: (skuId: SkuId) => void;
+  initialArea?: LocationId | ''; issueId?: string;
 }) {
-  const [view, setView] = useState<DiagnosisView>('focus');
-  const [area, setArea] = useState<LocationId | ''>('');
+  const [view, setView] = useState<DiagnosisView>(initialArea === undefined ? 'focus' : 'area');
+  const [area, setArea] = useState<LocationId | ''>(initialArea ?? '');
   const issues = selectDiagnosis(ledger, view, area || undefined);
   const salesKnown = facts.rows.filter(row => (row.status === 'active' || row.status === 'trial') && row.salesDays === 28).length;
   const coverage = facts.assortmentCount ? ((facts.effectiveCount ?? 0) * 100 / facts.assortmentCount).toFixed(1) : null;
@@ -50,6 +51,6 @@ export function DiagnosisPanel({ ledger, facts, onVerify }: {
       {facts.effectiveCount !== facts.assortmentCount && <p>当前可分析已核实部分。其余商品的总库存、全店金额和周转待核实。</p>}
     </div>}
     {!issues.length && <p className="fact-empty">{view === 'area' && !ledger.locations.length ? '暂无已核实区域。' : '这个视角暂无待处理问题。'}</p>}
-    {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} />)}
+    {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} focused={issue.issueId === issueId} />)}
   </section>;
 }

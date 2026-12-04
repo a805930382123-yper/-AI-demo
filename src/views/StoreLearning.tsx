@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
 import { trialEvaluation } from '../domain/learning';
 import { matchResource } from '../domain/platform';
+import { peerBenchmark } from '../domain/trialContext';
 import type { AuthorizationScope, Memory, SkuId, StoreLedger } from '../domain/types';
 import { platformStorePlans } from '../selectors/operations';
 import { formatSimulationTime } from '../selectors/storeFacts';
@@ -79,11 +80,19 @@ export function StorePreferences({ state, ledger, execute }: { state: BusinessSt
   const [demandSku, setDemandSku] = useState<SkuId>('SKU-009');
   const [capacity, setCapacity] = useState('30');
   const [budget, setBudget] = useState('150');
+  const [regularBudget, setRegularBudget] = useState(ledger.store.constraints.purchaseBudgetCents === null ? '' :
+    String(ledger.store.constraints.purchaseBudgetCents / 100));
   const [edit, setEdit] = useState<{ memoryId: string; value: string }>();
   const trialProducts = state.products.filter(product => state.resources.some(resource => resource.initialPacks && resource.skuIds.includes(product.skuId)));
   const change = (memory: Memory, action: 'confirm' | 'correct' | 'withdraw', maxPacks?: number) => execute?.({ type: 'change-trial-memory', storeId,
     memoryId: memory.memoryId, version: memory.version, action, maxPacks, commandId: operationsId() });
   return <section aria-label="门店记忆与授权">
+    {execute && <div className="r4-panel">
+      <label className="r2-field">日常采购预算（元）<input inputMode="decimal" value={regularBudget} placeholder="待确认"
+        onChange={event => { if (/^\d{0,6}(\.\d{0,2})?$/.test(event.target.value)) setRegularBudget(event.target.value); }} /></label>
+      <button className="button secondary small" onClick={() => execute({ type: 'set-forecast-settings', storeId, weather: ledger.weather,
+        purchaseBudgetCents: regularBudget === '' ? null : Math.round(Number(regularBudget) * 100), commandId: operationsId() })}>保存日常采购预算</button>
+    </div>}
     <h3>首次试卖约束</h3>
     {execute && <div className="r4-panel">
       <label className="r2-field">新品首次试卖上限（箱）<input type="number" min="0" step="1" value={max} onChange={event => setMax(event.target.value)} /></label>
@@ -134,13 +143,23 @@ export function StorePreferences({ state, ledger, execute }: { state: BusinessSt
   </section>;
 }
 
-export function HubTrace({ state, ledger }: { state: BusinessState; ledger: StoreLedger }) {
+export function HubTrace({ state, ledger, module }: { state: BusinessState; ledger: StoreLedger; module: 'overview' | 'decisions' | 'memory' | 'evaluation' }) {
   const storeId = ledger.store.storeId;
   const plans = state.plans.filter(plan => plan.matches.some(match => match.storeId === storeId));
   const events = state.events.filter(event => event.type === 'clock-advanced' || ('storeId' in event && event.storeId === storeId) ||
     (event.type === 'platform-recorded' && event.storeId === undefined && plans.some(plan => plan.planId === event.payload.planId && plan.revision === event.payload.revision)));
-  return <section aria-label="经营业务追溯">
-    <div className="fact-overview"><h2>经营业务追溯</h2><p>{storeId} · 货盘版本 {ledger.ledgerVersion} · {ledger.store.dataSources.join('、')}</p></div>
+  const modules = { overview: '运行总览', decisions: '决策与任务追溯', memory: '记忆中枢', evaluation: '效果评估' };
+  const decisions = ledger.recommendations.filter(row => row.decision);
+  const accepted = decisions.filter(row => row.status === 'accepted' || row.status === 'task-created');
+  const modified = accepted.filter(row => row.decision?.selectedPacks !== undefined && row.decision.selectedPacks !== row.decision.originalPacks);
+  const completed = ledger.tasks.filter(row => row.status === 'completed').length;
+  const openIssues = ledger.issues.filter(row => row.status !== 'resolved' && row.status !== 'excluded').length;
+  return <section aria-label={modules[module]}>
+    <div className="fact-overview"><h2>{modules[module]}</h2><p>{storeId} · 货盘版本 {ledger.ledgerVersion} · {ledger.store.dataSources.join('、') || '暂无数据源'}</p></div>
+    {module === 'overview' && <>
+    <dl className="r5-metrics"><div><dt>待处理问题</dt><dd>{openIssues}</dd></div>
+      <div><dt>待确认建议</dt><dd>{ledger.recommendations.filter(row => row.status === 'pending').length}</dd></div>
+      <div><dt>已完成任务</dt><dd>{completed}/{ledger.tasks.length}</dd></div></dl>
     <details className="r4-panel"><summary>门店档案和约束</summary>
       <p>{ledger.store.name} · {ledger.store.format} · {ledger.store.region} · {ledger.store.areaM2} ㎡</p>
       <p>日常采购预算 {ledger.store.constraints.purchaseBudgetCents === null ? '待核验' : money(ledger.store.constraints.purchaseBudgetCents)} ·
@@ -151,6 +170,8 @@ export function HubTrace({ state, ledger }: { state: BusinessState; ledger: Stor
       {ledger.issues.map(issue => <div className="r4-simple" key={issue.issueId}><strong>{issue.title} · {issue.status}</strong>
         <p>{issue.detail}</p><small>{[issue.issueId, ...issue.evidenceRefs].join(' · ')}</small></div>)}
     </details>
+    </>}
+    {module === 'decisions' && <>
     <details className="r4-panel"><summary>建议计算与版本 · {ledger.recommendations.length}</summary>
       {[...ledger.recommendations].reverse().map(row => <details className="r4-panel" key={row.recommendationId} data-trace-recommendation={row.recommendationId}>
         <summary>{row.title} · v{row.revision} · {row.status}</summary>
@@ -176,13 +197,29 @@ export function HubTrace({ state, ledger }: { state: BusinessState; ledger: Stor
       {ledger.tasks.map(task => <div className="r4-simple" key={task.taskId}><strong>{task.type} · {task.taskId} · {task.status}</strong>
         {task.payload.orderId && <p>关联订单 {task.payload.orderId}</p>}<small>{[...task.linkedRecommendationIds, ...task.dependencies, ...task.resultRefs].join(' · ')}</small></div>)}
     </details>
+    </>}
+    {(module === 'overview' || module === 'decisions') &&
     <details className="r4-panel"><summary>业务事件时间线 · {events.length}</summary>
       {[...events].reverse().map(event => <div className="r4-simple" key={event.eventId}>
         <strong>{formatSimulationTime(event.occurredAt)} · {'type' in event.payload ? event.payload.type : event.type}</strong>
         <small>{[event.eventId, ...event.entityRefs].join(' · ')}</small>
       </div>)}
-    </details>
-    <StorePreferences state={state} ledger={ledger} />
-    <TrialReviews state={state} ledger={ledger} />
+    </details>}
+    {module === 'memory' && <>
+      <div className="r4-panel"><h3>短期经营上下文</h3><p>{formatSimulationTime(state.clock.now)} · {openIssues} 项待处理问题 · 天气 {({ normal: '常态', hot: '炎热', rain: '降雨' })[ledger.weather]}</p></div>
+      <details className="r4-panel"><summary>群体参照样本</summary>{state.products.filter(product => state.resources.some(resource => resource.initialPacks && resource.skuIds.includes(product.skuId))).map(product => {
+        const sample = peerBenchmark(state, product.skuId, ledger.store.format);
+        return <p key={product.skuId}>{product.name} · {sample.operated.length}/{sample.total} 家经营 · 周销中位数 {sample.median ?? '—'}</p>;
+      })}</details>
+      <StorePreferences state={state} ledger={ledger} />
+    </>}
+    {module === 'evaluation' && <>
+      <dl className="r5-metrics"><div><dt>建议已采纳或成任务</dt><dd>{accepted.length}/{decisions.length}</dd></div>
+        <div><dt>采纳后修改采购量</dt><dd>{modified.length}</dd></div><div><dt>任务完成率</dt><dd>{ledger.tasks.length ? `${Math.round(completed * 100 / ledger.tasks.length)}%` : '—'}</dd></div></dl>
+      <p className="fact-empty">统计依据为本店模拟业务记录。试卖数值是观察结果。</p>
+      <details className="r4-panel"><summary>生效约束的版本变化</summary>{ledger.memories.filter(row => row.confirmedAt !== undefined).map(row =>
+        <p key={`${row.memoryId}/${row.version}`}>{row.memoryId} · v{row.version} · {memoryState[row.status]}</p>)}</details>
+      <TrialReviews state={state} ledger={ledger} />
+    </>}
   </section>;
 }

@@ -10,9 +10,11 @@
   color: var(--green-deep);
   font-size: 12px;
 }
-.sim-controls > div { display: flex; align-items: center; gap: 6px; }
+.sim-controls > div { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .sim-controls label, .sim-controls time { white-space: nowrap; }
+.sim-controls .button { flex-shrink: 0; white-space: nowrap; }
 .sim-controls select {
+  min-width: 0;
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -35,7 +37,8 @@
 .fact-heading p { font-size: 13px; }
 .fact-heading p span, .fact-heading time { color: #dbe8df; font-size: 11px; }
 .fact-heading time { display: block; margin-top: 6px; font-variant-numeric: tabular-nums; }
-.fact-body { padding: 0 16px 20px; min-height: 0; overflow: auto; }
+.fact-body { padding: 0 16px 20px; min-height: 0; min-width: 0; overflow: auto; }
+.fact-phone .fact-body { flex: 1; }
 .fact-overview {
   display: flex;
   flex-wrap: wrap;
@@ -89,7 +92,7 @@
 .fact-history ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .fact-history li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 4px; border-top: 1px solid var(--line); font-size: 12px; }
 .fact-desktop {
-  max-width: 900px;
+  max-width: 1140px;
   margin: 22px auto;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -136,3 +139,31 @@
 .r2-issue small { overflow-wrap: anywhere; }
 .r2-issue .button { justify-self: start; }
 .fact-space { margin-top: 16px; }
+
+.r6-desktop-grid { display: grid; grid-template-columns: 154px minmax(0, 1fr); min-height: 560px; }
+.r6-desktop-content { min-width: 0; }
+.r6-primary { display: flex; background: #f7faf7; }
+.r6-primary button { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 12px; color: var(--muted); font-size: 13px; }
+.r6-primary button[aria-pressed="true"] { background: var(--mint); color: var(--green-deep); font-weight: 700; }
+.r6-desktop-grid > .r6-primary { flex-direction: column; padding: 10px 8px; border-right: 1px solid var(--line); }
+.r6-desktop-grid > .r6-primary button { border-radius: 7px; }
+.fact-phone > .r6-primary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: 0 0 auto; border-top: 1px solid var(--line); }
+.fact-phone > .r6-primary button { flex-direction: column; justify-content: center; gap: 2px; }
+.sim-origin { font-size: 11px; color: var(--muted); }
+.r6-sim-tools { position: relative; }
+.r6-sim-tools summary { cursor: pointer; padding: 8px; }
+.r6-sim-menu { position: absolute; top: 100%; right: 0; z-index: 3; padding: 8px; width: 180px; background: var(--white);
+  box-shadow: 0 4px 16px #173e2822; border: 1px solid var(--line); border-radius: 8px; }
+.r6-sim-menu .button { display: flex; width: 100%; justify-content: flex-start; }
+.r6-priority, .r6-answer { padding: 12px; font-size: 13px; }
+.r6-priority > p, .r6-answer > p { margin: 6px 0; }
+.r6-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+
+@media (max-width: 620px) {
+  .r6-desktop-grid { grid-template-columns: minmax(0, 1fr); }
+  .r6-desktop-grid > .r6-primary { flex-direction: row; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); }
+  .sim-controls { gap: 5px; }
+  .sim-controls .button.small { font-size: 11px; padding-inline: 8px; }
+  .sim-controls select { max-width: 130px; }
+  .fact-phone { --phone-height: 580px; }
+}
