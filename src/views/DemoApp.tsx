@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import {
-  Archive, Boxes, BrainCircuit, Building2, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
+  Archive, Boxes, BrainCircuit, Building2, ClipboardList, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
   type LucideIcon,
 } from 'lucide-react';
 import type { BusinessState, Issue, SkuId, StoreId } from '../domain/types';
 import { addDays, formatClock } from '../domain/time';
 import type { BusinessCommand, CommandResult } from '../services/businessService';
 import { selectOperatorFacts, selectStoreFacts } from '../selectors/business';
+import { DecisionShortcuts, DecisionView, type DecisionTarget } from './DecisionView';
 import { DiagnosisView, Priorities } from './DiagnosisView';
 import { InventoryView, type InventoryTarget } from './InventoryView';
 import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
@@ -15,7 +16,7 @@ import { Alert, Badge, Empty, RowButton } from './shared';
 import './demo.css';
 
 type View = 'mobile' | 'engine' | 'admin';
-type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces';
+type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces' | 'decisions';
 type PageLink = { id: Page; label: string; icon: LucideIcon };
 
 const views = [
@@ -27,16 +28,19 @@ const menu: Record<View, PageLink[]> = {
   mobile: [
     { id: 'overview', label: '今日', icon: House },
     { id: 'ledger', label: '货盘', icon: Boxes },
+    { id: 'decisions', label: '任务', icon: ClipboardList },
     { id: 'profile', label: '我的', icon: UserRound },
   ],
   engine: [
     { id: 'overview', label: '运行总览', icon: House },
     { id: 'ledger', label: '数据与货盘', icon: Boxes },
     { id: 'diagnosis', label: '经营诊断', icon: BrainCircuit },
+    { id: 'decisions', label: '决策与任务', icon: ClipboardList },
   ],
   admin: [
     { id: 'overview', label: '运营总览', icon: House },
     { id: 'ledger', label: '门店资产', icon: Archive },
+    { id: 'decisions', label: '经营机会', icon: ClipboardList },
     { id: 'profile', label: '数据与权限', icon: UserRound },
   ],
 };
@@ -93,6 +97,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const [inventoryTarget, setInventoryTarget] = useState<InventoryTarget>();
   const [issueId, setIssueId] = useState<string>();
   const [productId, setProductId] = useState<SkuId>();
+  const [decisionTarget, setDecisionTarget] = useState<DecisionTarget>();
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
   const resetDialog = useRef<HTMLDialogElement>(null);
   const store = stores.find(row => row.id === selectedStore) ?? stores[0];
@@ -107,6 +112,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     setInventoryTarget(undefined);
     setIssueId(undefined);
     setProductId(undefined);
+    setDecisionTarget(undefined);
     setPage(next);
   };
   const openInventory = (target?: InventoryTarget) => {
@@ -120,6 +126,10 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const openProduct = (id: SkuId) => {
     setProductId(id);
     setPage('ledger');
+  };
+  const openDecision = (target: DecisionTarget) => {
+    setDecisionTarget(target);
+    setPage('decisions');
   };
 
   const advance = () => {
@@ -137,6 +147,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     setInventoryTarget(undefined);
     setIssueId(undefined);
     setProductId(undefined);
+    setDecisionTarget(undefined);
     setNotice(null);
   };
   const reset = () => {
@@ -166,13 +177,19 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
       onCount={isMobile ? locationId => openInventory({ locationId }) : undefined} />
     : page === 'inventory' ? <InventoryView state={state} facts={facts} run={run} initialTarget={inventoryTarget} />
     : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? ''}`} state={state} facts={facts} mobile={isMobile}
-      initialIssueId={issueId} onCount={skuId => openInventory({ skuId })} />
+      initialIssueId={issueId} onCount={skuId => openInventory({ skuId })}
+      onRecommendation={recommendation => openDecision({ recommendationId: recommendation.id, type: recommendation.type })} />
+    : page === 'decisions' ? view === 'admin' && !facts.store.authorization.operationDetail
+      ? <Empty>本店未授权查看经营建议明细。</Empty>
+      : <DecisionView key={`${view}:${facts.store.id}:${decisionTarget?.recommendationId ?? decisionTarget?.type ?? decisionTarget?.tab ?? ''}`}
+        state={state} facts={facts} target={decisionTarget} run={isMobile ? run : undefined} onCount={skuId => openInventory({ skuId })} />
     : page === 'profile' ? <Profile facts={facts} view={view} />
     : <div className="demo-stack">
       {isMobile && <section className="demo-card demo-hero">
         <h1>今日经营</h1>
         <p>{facts.store.region} · {facts.store.format}</p>
       </section>}
+      {isMobile && <DecisionShortcuts state={state} facts={facts} onOpen={openDecision} />}
       {isMobile && <Priorities state={state} facts={facts} openIssue={openIssue} onCount={issue => openInventory({ skuId: issue.skuId })} />}
       <CoverageSection facts={facts} allowed={view !== 'admin' || facts.store.authorization.operationSummary} />
       <section className="demo-card demo-stack">
@@ -207,6 +224,16 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
             <span className="demo-control-label">模拟时钟</span>
             <time className="demo-clock" dateTime={state.clock.now} aria-live="polite"><Clock3 size={14} aria-hidden="true" />{formatClock(state.clock.now)}</time>
             <button type="button" className="demo-button compact" onClick={advance}>推进 1 天</button>
+          </div>
+          <div className="demo-control-group">
+            <label htmlFor="demo-weather">模拟天气</label>
+            <select id="demo-weather" className="demo-select" value={state.clock.weather ?? 'normal'} onChange={event => {
+              const weather = event.currentTarget.value as 'normal' | 'heat' | 'rain';
+              const result = run({ type: 'set_weather', id: `weather:${state.revision}:${weather}`, weather });
+              setNotice(result.ok ? null : { message: result.error, error: true });
+            }}>
+              <option value="normal">常态</option><option value="heat">高温</option><option value="rain">降雨</option>
+            </select>
           </div>
           <button type="button" className="demo-button plain compact" onClick={() => resetDialog.current?.showModal()}><RotateCcw size={14} />重置演示</button>
         </div>

@@ -1,11 +1,11 @@
 import { parseTime } from '../domain/time';
 import type { BusinessState } from '../domain/types';
 import { createBaseline } from '../fixtures';
-import { refreshAllIssues } from './businessService';
+import { refreshAllDecisions } from './businessService';
 
 export const storageKey = 'yuehe-retail-demo-v2';
 export function initializeBusinessState(): BusinessState {
-  return refreshAllIssues(createBaseline());
+  return refreshAllDecisions(createBaseline());
 }
 
 export const legacyStorageKey = 'yuehe-retail-demo-v1';
@@ -51,7 +51,7 @@ export function loadBusinessState(storage: BusinessStorage): LoadedBusinessState
     const legacyPresent = storage.getItem(legacyStorageKey) !== null;
     if (raw === null) return { state: initializeBusinessState(), raw, legacyPresent };
     const state = deserializeState(raw);
-    return state ? { state: refreshAllIssues(state), raw, legacyPresent } : {
+    return state ? { state: refreshAllDecisions(state), raw, legacyPresent } : {
       state: initializeBusinessState(), raw, legacyPresent,
       storageError: '本地新版演示数据无法读取。已展示基线，确认重置后可继续操作。',
     };

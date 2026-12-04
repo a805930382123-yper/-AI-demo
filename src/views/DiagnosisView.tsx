@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Activity, ArrowLeft, ClipboardCheck, MapPin } from 'lucide-react';
-import type { BusinessState, InventoryScope, Issue, LocationId, SkuId } from '../domain/types';
+import type { BusinessState, InventoryScope, Issue, LocationId, Recommendation, SkuId } from '../domain/types';
 import { diagnosisEvidence, selectDiagnosis } from '../domain/diagnosis';
+import { recommendationNames } from './DecisionView';
 import { CoverageSection, type StoreFacts } from './LedgerView';
 import { Badge, Empty, RowButton } from './shared';
 
@@ -45,8 +46,9 @@ export function Priorities({ state, facts, openIssue, onCount }: {
   </section>;
 }
 
-export function DiagnosisView({ state, facts, mobile, initialIssueId, onCount }: {
+export function DiagnosisView({ state, facts, mobile, initialIssueId, onCount, onRecommendation }: {
   state: BusinessState; facts: StoreFacts; mobile: boolean; initialIssueId?: string; onCount: (skuId: SkuId) => void;
+  onRecommendation: (recommendation: Recommendation) => void;
 }) {
   const [scope, setScope] = useState<InventoryScope>('focus');
   const [locationId, setLocationId] = useState<LocationId | undefined>(facts.data.locations[0]?.id);
@@ -88,6 +90,8 @@ export function DiagnosisView({ state, facts, mobile, initialIssueId, onCount }:
         }}>在{scopes[id]}中查看</button>)}
       </div>
       {mobile && selected.skuId && <div><button className="demo-button primary" type="button" onClick={() => onCount(selected.skuId!)}><ClipboardCheck size={15} /> 核对这款商品</button></div>}
+      {facts.data.recommendations.filter(item => item.status === 'pending' && item.issueIds.includes(selected.id)).map(item =>
+        <RowButton key={item.id} title={`查看${recommendationNames[item.type]}建议`} detail={mobile ? '查看数量及依据' : item.id} onClick={() => onRecommendation(item)} />)}
     </section> : <section className="demo-card demo-stack">
       <div className="demo-heading"><h2>{scope === 'full' ? '已识别的全店问题' : '经营问题'}</h2><Badge tone="neutral">{issues.length} 项</Badge></div>
       {scope === 'full' && (facts.coverage.total === null || facts.coverage.known < facts.coverage.total) && <p>当前依据已获得的库存和销量识别问题。全店库存金额与周转暂无法完整评估。</p>}

@@ -25,3 +25,17 @@ export function currentSellable(ledger?: InventoryLedger): number | null {
   const unavailable = ledger.batches.reduce((sum, row) => row.status === 'sellable' ? sum : sum + row.quantity, 0);
   return ledger.total.quantity - unavailable;
 }
+
+export function addReceivedStock(
+  ledger: InventoryLedger, units: number,
+  metadata: Pick<InventoryFact, 'eventId' | 'observedAt' | 'updatedAt' | 'version'>,
+): InventoryLedger {
+  if (!usableFact(ledger.total)) return ledger;
+  const positions = Object.fromEntries(Object.entries(ledger.positions).flatMap(([id, fact]) => fact ? [[id, {
+    ...fact, ...metadata, observedAt: fact.observedAt, quality: fact.quantity === null ? fact.quality : 'stale',
+  }]] : []));
+  return {
+    ...ledger, positions, positionsComplete: false,
+    total: { ...metadata, source: 'receipt', quality: 'estimated', quantity: ledger.total.quantity + units },
+  };
+}

@@ -183,3 +183,9 @@ svg { flex-shrink: 0; }
 .demo-inline-form > label, .demo-count-input > label { flex: 1 1 120px; }
 .demo-count-input > .demo-button { min-height: 36px; }
 .demo-priority { gap: 4px; }
+.demo-quote { white-space: nowrap; color: var(--demo-green); font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.demo-row-button .demo-quote { flex-shrink: 0; }
+.demo-card .product-specifications { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 0; }
+.demo-card .product-specifications > div { min-width: 0; padding: 6px 7px; border: 1px solid var(--demo-line); border-radius: 7px; background: var(--demo-surface); }
+.demo-card .product-specifications dt { color: var(--demo-secondary); font-size: 11px; }
+.demo-card .product-specifications dd { color: var(--demo-ink); font-size: 13px; font-weight: 700; }

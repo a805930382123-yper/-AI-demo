@@ -66,10 +66,10 @@ export function selectOperatorFacts(state: BusinessState, storeId: StoreId): Sto
   if (!access.operationDetail) {
     Object.assign(data, {
       locations: [], assortment: [], ledger: {}, sales: [], demandSignals: [], sessions: [], issues: [], recommendations: [],
-      tasks: [], memories: [], evaluations: [],
+      tasks: [], memories: [], evaluations: [], pauses: [], salesEstimates: {},
     });
   }
-  if (!access.purchasing) Object.assign(data, { history: [], orders: [], carts: [] });
+  if (!access.purchasing) Object.assign(data, { history: [], orders: [], carts: [], externalPurchases: [] });
   return {
     ...facts, data, assetStatus: access.assets ? facts.assetStatus : null,
     coverage: access.operationSummary ? facts.coverage : { known: 0, total: null, estimated: 0 },

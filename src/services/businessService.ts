@@ -1,10 +1,13 @@
+import { applyDecisionCommand, type DecisionCommand } from '../domain/decisions';
+import { recomputeRecommendations } from '../domain/recommendations';
 import { recomputeIssues } from '../domain/diagnosis';
 import { applyInventoryCommand, type InventoryCommand } from '../domain/inventory';
 import { currentSellable, usableFact } from '../domain/storeLedger';
 import { businessDate, parseTime } from '../domain/time';
-import type { Actor, BusinessEvent, BusinessState, SkuId, StoreId } from '../domain/types';
+import type { Actor, BusinessEvent, BusinessState, SkuId, StoreId, Weather } from '../domain/types';
 
-export type BusinessCommand = InventoryCommand
+export type BusinessCommand = InventoryCommand | DecisionCommand
+  | { type: 'set_weather'; id: string; weather: Weather }
   | { type: 'advance_clock'; id: string; targetTime: string }
   | { type: 'record_sale'; id: string; storeId: StoreId; skuId: SkuId; saleId: string; units: number; occurredAt: string };
 
@@ -42,8 +45,12 @@ function businessEvent(
   };
 }
 
-export function refreshAllIssues(state: BusinessState): BusinessState {
-  return Object.values(state.stores).reduce((current, { store }) => recomputeIssues(current, store.id), state);
+function refreshStoreDecisions(state: BusinessState, storeId: StoreId): BusinessState {
+  return recomputeRecommendations(recomputeIssues(state, storeId), storeId);
+}
+
+export function refreshAllDecisions(state: BusinessState): BusinessState {
+  return Object.values(state.stores).reduce((current, { store }) => refreshStoreDecisions(current, store.id), state);
 }
 
 export function executeCommand(state: BusinessState, command: BusinessCommand): CommandResult {
@@ -51,6 +58,27 @@ export function executeCommand(state: BusinessState, command: BusinessCommand): 
   if (state.commandIds.includes(command.id)) return duplicate(state);
 
   switch (command.type) {
+    case 'accept_recommendation':
+    case 'decline_recommendation':
+    case 'set_cart_quantity':
+    case 'confirm_cart':
+    case 'cancel_cart':
+    case 'set_purchase_budget':
+    case 'set_sales_estimate':
+    case 'report_external_purchase':
+    case 'confirm_external_purchase': {
+      const result = applyDecisionCommand(state, command);
+      if ('error' in result) return fail(state, result.error);
+      const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, 'owner');
+      const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
+      return success(refreshStoreDecisions(next, command.storeId), event);
+    }
+    case 'set_weather': {
+      if (!['normal', 'heat', 'rain'].includes(command.weather)) return fail(state, '请选择可用的模拟天气。');
+      const next = { ...state, clock: { ...state.clock, weather: command.weather } };
+      const event = businessEvent(next, command, 'weather_set', state.clock.now, { weather: command.weather }, []);
+      return success(refreshAllDecisions(next), event);
+    }
     case 'start_inventory':
     case 'save_observations':
     case 'confirm_inventory': {
@@ -58,14 +86,14 @@ export function executeCommand(state: BusinessState, command: BusinessCommand): 
       if ('error' in result) return fail(state, result.error);
       const event = businessEvent(state, command, result.eventType, state.clock.now, result.details, [command.sessionId], 'owner');
       const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
-      return success(command.type === 'confirm_inventory' ? recomputeIssues(next, command.storeId) : next, event);
+      return success(command.type === 'confirm_inventory' ? refreshStoreDecisions(next, command.storeId) : next, event);
     }
     case 'advance_clock': {
       const time = parseTime(command.targetTime);
       if (!time || Date.parse(time) <= Date.parse(state.clock.now)) return fail(state, '请选择当前模拟时间之后的时间。');
       const next = { ...state, clock: { ...state.clock, now: time } };
       const event = businessEvent(next, command, 'clock_advanced', time, { from: state.clock.now, to: time }, []);
-      return success(refreshAllIssues(next), event);
+      return success(refreshAllDecisions(next), event);
     }
     case 'record_sale': {
       const data = state.stores[command.storeId];
@@ -107,7 +135,7 @@ export function executeCommand(state: BusinessState, command: BusinessCommand): 
           },
         },
       } satisfies BusinessState;
-      return success(recomputeIssues(next, command.storeId), event);
+      return success(refreshStoreDecisions(next, command.storeId), event);
     }
   }
 }

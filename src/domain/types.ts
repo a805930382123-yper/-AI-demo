@@ -1,3 +1,5 @@
+import type { PurchaseDecision } from './decisionEngine';
+
 export type StoreId = `STORE-${string}`;
 export type SkuId = `SKU-${string}`;
 export type LocationId = `LOC-${string}`;
@@ -169,15 +171,43 @@ export interface Issue {
   updatedAt: string;
 }
 
+export interface PauseConstraint {
+  id: string;
+  skuId: SkuId;
+  recommendationId: string;
+  from: string;
+  until: string;
+}
+
+export interface SalesEstimate {
+  dailyUnits: number;
+  noInTransit: boolean;
+  statedAt: string;
+}
+
+export interface ExternalPurchaseReport {
+  id: string;
+  skuId: SkuId;
+  units: number;
+  arrived: boolean;
+  expectedAt: string;
+  status: 'pending' | 'confirmed';
+  recordedAt: string;
+  orderId?: string;
+}
+
 export type RecommendationType = 'verify' | 'replenish' | 'shelf_transfer' | 'pause' | 'expiry' | 'trial' | 'seasonal' | 'campaign';
-export interface DemandWindow { from: string; to: string; source: 'daily' | 'seasonal' | 'trial' }
+export interface DemandWindow { from: string; to: string; source: 'daily' | 'seasonal' | 'trial'; skuId?: SkuId; unitsPerDay?: number }
 export interface Recommendation {
   id: string;
   storeId: StoreId;
   issueIds: string[];
   skuId: SkuId;
   type: RecommendationType;
-  payload: { units?: number; packs?: number; amountCents?: number; days?: number; window?: DemandWindow; locationId?: LocationId; resourceId?: string };
+  payload: {
+    units?: number; packs?: number; amountCents?: number; days?: number; window?: DemandWindow; windows?: DemandWindow[]; locationId?: LocationId;
+    resourceId?: string; p2?: true; warnings?: string[]; estimateOnly?: true; pauseExceptionRequired?: true; fromLocationId?: LocationId;
+  };
   rationale: string[];
   dataVersion: number;
   ruleVersion: string;
@@ -186,6 +216,8 @@ export interface Recommendation {
   revision: number;
   validUntil: string;
   supersedes?: string;
+  decision?: { at: string; packs?: number; reason?: string; deferUntil?: string };
+  trace?: PurchaseDecision;
 }
 
 export interface Task {
@@ -213,6 +245,12 @@ export interface PurchaseCart {
   status: 'editing' | 'confirmed' | 'ordered' | 'cancelled' | 'expired' | 'review';
   version: number;
   quoteCents: number;
+  overrides?: Partial<Record<SkuId, number>>;
+  alerts?: string[];
+  pauseExceptions?: SkuId[];
+  lineWindows?: Partial<Record<SkuId, DemandWindow[]>>;
+  confirmedAt?: string;
+  expectedAt?: string;
 }
 
 export interface PeerSample {
@@ -297,12 +335,15 @@ export interface ScheduledEvent {
   condition?: { orderId?: string; taskId?: string };
 }
 
+export type Weather = 'normal' | 'heat' | 'rain';
+
 export interface SimulationClock {
   now: string;
   scenarioId: string;
   seedVersion: number;
   pendingEvents: ScheduledEvent[];
   processedEventIds: string[];
+  weather?: Weather;
 }
 
 export interface StoreData {
@@ -322,6 +363,9 @@ export interface StoreData {
   memories: Memory[];
   evaluations: Evaluation[];
   ledgerVersion: number;
+  pauses?: PauseConstraint[];
+  salesEstimates?: Partial<Record<SkuId, SalesEstimate>>;
+  externalPurchases?: ExternalPurchaseReport[];
 }
 
 export interface BusinessState {

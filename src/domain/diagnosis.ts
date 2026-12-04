@@ -1,3 +1,4 @@
+import { seasonalDemandWindows } from './seasonal';
 import { primaryLocationBySku } from '../fixtures/products';
 import { currentSellable, outstandingUnits, usableFact } from './storeLedger';
 import { addDays, businessDate } from './time';
@@ -237,8 +238,16 @@ function opportunitySignals(state: BusinessState, data: StoreData): IssueSignal[
 
 function currentSignals(state: BusinessState, data: StoreData): IssueSignal[] {
   const storeId = data.store.id;
-  const signals = data.assortment.filter(isSelling).flatMap(({ skuId }) =>
-    createSkuSignals(data, skuId, diagnoseSkuFacts(state, storeId, skuId)));
+  const signals = data.assortment.filter(isSelling).flatMap(({ skuId }) => {
+    const facts = diagnoseSkuFacts(state, storeId, skuId);
+    const signals = createSkuSignals(data, skuId, facts);
+    if (facts.sellable === null || !seasonalDemandWindows(state, storeId, skuId, facts.dailyDemand).length) return signals;
+    const resource = state.resources.find(row => row.type === 'seasonal' && row.skuIds.includes(skuId));
+    if (resource) signals.push({ type: 'seasonal_demand', subjectKey: skuId, skuId, severity: 'planned', status: 'confirmed',
+      locationIds: defaultLocations(data, skuId, facts.stock), evidenceRefs: [resource.id, ...facts.sales.refs],
+    });
+    return signals;
+  });
   signals.push(...opportunitySignals(state, data));
   if (!data.store.assortmentComplete) {
     signals.push({
