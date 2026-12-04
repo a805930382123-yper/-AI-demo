@@ -23,6 +23,8 @@ export interface Store {
     storageBySku: Partial<Record<SkuId, number>>;
     trialBudgetCents: number | null;
     trialCapacity: number | null;
+    trialBudgetBySku?: Partial<Record<SkuId, number>>;
+    trialCapacityBySku?: Partial<Record<SkuId, number>>;
   };
   authorization: { assets: boolean; purchasing: boolean; operationSummary: boolean; operationDetail: boolean };
   assortmentComplete: boolean;
@@ -211,6 +213,8 @@ export interface DemandWindow { from: string; to: string; source: 'daily' | 'sea
 export interface Recommendation {
   id: string;
   storeId: StoreId;
+  source?: 'ai' | 'platform';
+  planId?: string;
   issueIds: string[];
   skuId: SkuId;
   type: RecommendationType;
@@ -245,6 +249,7 @@ export interface Task {
   orderId?: string;
   cartId?: string;
   planId?: string;
+  startedAt?: string;
   completedAt?: string;
   createdAt: string;
   dueAt: string;
@@ -293,14 +298,33 @@ export interface PlatformResource {
   p2?: true;
 }
 
+export interface PlanResponse {
+  status: 'unseen' | 'seen' | 'accepted' | 'active' | 'complete' | 'declined' | 'deferred' | 'cancelled';
+  reason?: string;
+  seenAt?: string;
+  acceptedAt?: string;
+  declinedAt?: string;
+  deferredAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  cartId?: string;
+  taskId?: string;
+}
+
 export interface PlatformPlan {
   id: string;
   resourceId: string;
+  name: string;
+  launchSource: 'demand' | 'resource';
   revision: number;
   status: 'draft' | 'published' | 'active' | 'complete' | 'withdrawn' | 'expired';
   startsOn: string;
   endsOn: string;
-  responses: Partial<Record<StoreId, { status: 'unseen' | 'seen' | 'accepted' | 'active' | 'complete' | 'declined' | 'deferred' | 'cancelled'; reason?: string }>>;
+  targetStoreIds: StoreId[];
+  createdAt: string;
+  eligibleStoreIds?: StoreId[];
+  publishedAt?: string;
+  responses: Partial<Record<StoreId, PlanResponse>>;
 }
 
 export interface Memory {

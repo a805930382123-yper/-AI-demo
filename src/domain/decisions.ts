@@ -3,7 +3,7 @@ import { recommendationWindows } from './recommendations';
 import { addReceivedStock, usableFact } from './storeLedger';
 import { createRecommendationTask, reconcileCartTasks } from './tasks';
 import { addDays, parseTime } from './time';
-import type { BusinessState, DemandWindow, Order, PurchaseCart, Recommendation, SkuId, StoreData, StoreId, Task } from './types';
+import type { BusinessState, DemandWindow, InventoryFact, Order, PurchaseCart, Recommendation, SkuId, StoreData, StoreId, Task } from './types';
 
 type StoreCommand = { id: string; storeId: StoreId };
 type RecommendationCommand = StoreCommand & { recommendationId: string; revision: number };
@@ -96,6 +96,23 @@ function buildCart(state: BusinessState, data: StoreData, cart: PurchaseCart): P
   return { ...cart, lines, lineWindows, demandWindows: Object.values(lineWindows).flatMap(windows => windows ?? []), quoteCents: total, alerts: [...new Set(alerts)] };
 }
 
+function enrollTrial(data: StoreData, skuId: SkuId, at: string, eventId: string): StoreData | { error: string } {
+  const inStore = data.assortment.find(row => row.skuId === skuId);
+  if (inStore?.status === 'trial') return data;
+  const stock = data.ledger[skuId];
+  if (!data.store.assortmentComplete || inStore?.status === 'active' || stock && (!usableFact(stock.total) || stock.total.quantity !== 0)) {
+    return { error: '请先确认该商品尚未在售且没有现货，再建立首次试卖库存。' };
+  }
+  const version = data.ledgerVersion + 1;
+  const total: InventoryFact = { quantity: 0, quality: 'verified', source: 'owner', observedAt: at, updatedAt: at, eventId, version };
+  return {
+    ...data, assortment: [...data.assortment.filter(row => row.skuId !== skuId), { skuId, status: 'trial', source: 'owner', updatedAt: at }],
+    ledger: { ...data.ledger, [skuId]: {
+      skuId, total, erp: stock?.erp ?? { ...total, quantity: null, quality: 'unknown' }, positions: {}, positionsComplete: false, batches: [],
+    } }, ledgerVersion: version,
+  };
+}
+
 function acceptRecommendation(
   state: BusinessState, data: StoreData, rec: Recommendation, command: Extract<DecisionCommand, { type: 'accept_recommendation' }>,
 ): Result {
@@ -139,7 +156,9 @@ function acceptRecommendation(
     ...(command.packs !== undefined && command.packs !== rec.payload.packs && { overrides: { ...cart.overrides, [rec.skuId]: command.packs } }),
   });
   if ('error' in cartDraft) return cartDraft;
-  const withCart = updateCart(next, cartDraft);
+  const enrolled = rec.type === 'trial' ? enrollTrial(next, rec.skuId, at, `event:${command.id}`) : next;
+  if ('error' in enrolled) return enrolled;
+  const withCart = updateCart(enrolled, cartDraft);
   const tasks = reconcileCartTasks(withCart, cartDraft, at);
   const taskId = `TASK-${cartDraft.id}-${rec.skuId}`;
   return { data: { ...withCart, tasks }, eventType: 'recommendation_accepted',

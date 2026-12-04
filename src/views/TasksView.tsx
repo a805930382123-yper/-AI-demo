@@ -92,6 +92,7 @@ function TaskDetail({ task, state, facts, run, onBack, onOpen, onCount }: {
     </section>}
     {isVerification && run && !closedStates.includes(task.status) && <div><button type="button" className="demo-button primary" onClick={() => onCount(task.skuId!)}>去盘点核验</button></div>}
     {isProcurement && <div><button type="button" className="demo-button compact" onClick={() => onOpen(task.orderId ? { tab: 'orders', orderId: task.orderId } : { tab: 'carts' })}>{task.orderId ? '查看关联订单' : '查看关联草稿'}</button></div>}
+    {run && (task.type === 'trial' || task.type === 'campaign') && <div><button type="button" className="demo-button compact" onClick={() => onOpen({ tab: 'plans' })}>查看活动执行</button></div>}
   </div>;
 }
 

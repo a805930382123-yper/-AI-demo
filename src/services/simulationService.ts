@@ -1,3 +1,4 @@
+import { reviewTrial } from '../domain/trial';
 import { businessDate } from '../domain/time';
 import type { BusinessEvent, BusinessState, ScheduledEvent, SkuId, StoreId } from '../domain/types';
 import type { BusinessCommand, CommandResult } from './businessService';
@@ -83,11 +84,11 @@ function eligible(state: BusinessState, event: ScheduledEvent): boolean {
   return true;
 }
 
-function eventOutcome(state: BusinessState, scheduled: ScheduledEvent, type: string, payload: Record<string, unknown>) {
+function eventOutcome(state: BusinessState, scheduled: ScheduledEvent, type: string, payload: Record<string, unknown>, refs: string[] = []) {
   const event: BusinessEvent = {
     id: `event:scheduled:${scheduled.id}`, type, storeId: scheduled.storeId, actor: 'system',
     occurredAt: state.clock.now, recordedAt: state.clock.now, payload,
-    entityRefs: [scheduled.id], correlationId: `scheduled:${scheduled.id}`,
+    entityRefs: [scheduled.id, ...refs], correlationId: `scheduled:${scheduled.id}`,
   };
   return { state: { ...state, revision: state.revision + 1, events: [...state.events, event], commandIds: [...state.commandIds, event.correlationId] }, events: [event] };
 }
@@ -115,6 +116,13 @@ function completeReview(state: BusinessState, event: ScheduledEvent) {
   } } }, event, 'seasonal_reviewed', { skuId: sku, ...metrics });
 }
 
+function evaluateScheduledTrial(state: BusinessState, event: ScheduledEvent) {
+  if (typeof event.payload.taskId !== 'string') return null;
+  const review = reviewTrial(state, event.storeId, event.payload.taskId, `event:scheduled:${event.id}`);
+  return 'error' in review ? eventOutcome(state, event, 'scheduled_event_rejected', { scheduledType: event.type, message: review.error })
+    : eventOutcome(review.state, event, review.eventType, review.payload, review.refs);
+}
+
 export function runDueEvents(state: BusinessState, target: string, execute: (state: BusinessState, command: BusinessCommand) => CommandResult) {
   let current = state;
   const events: BusinessEvent[] = [];
@@ -129,7 +137,8 @@ export function runDueEvents(state: BusinessState, target: string, execute: (sta
     const at = new Date(Math.max(Date.parse(current.clock.now), due)).toISOString();
     const atEvent = { ...current, clock: { ...current.clock, now: at } };
     const command = scheduledCommand(item, at);
-    const outcome = command ? execute(atEvent, command) : item.type === 'seasonal_review' ? completeReview(atEvent, item) : null;
+    const outcome = command ? execute(atEvent, command) : item.type === 'seasonal_review' ? completeReview(atEvent, item)
+      : item.type === 'trial_review' ? evaluateScheduledTrial(atEvent, item) : null;
     if (!outcome) continue;
     const recorded = 'ok' in outcome && !outcome.ok
       ? eventOutcome(atEvent, item, 'scheduled_event_rejected', { scheduledType: item.type, message: outcome.error }) : outcome;

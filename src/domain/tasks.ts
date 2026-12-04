@@ -29,7 +29,8 @@ export function reconcileCartTasks(data: StoreData, cart: PurchaseCart, now: str
     const prior = data.tasks.find(task => task.id === id);
     const task: Task = {
       ...prior, id, storeId: cart.storeId, skuId: line.skuId, cartId: cart.id, units: line.units,
-      type: principal.type, owner: 'owner', status: cart.status === 'confirmed' ? 'active' : prior?.status ?? 'pending',
+      type: principal.type, owner: 'owner', planId: principal.planId,
+      status: cart.status === 'confirmed' && principal.type !== 'trial' ? 'active' : prior?.status ?? 'pending',
       recommendationIds: source.map(rec => rec.id), issueIds: [...new Set(source.flatMap(rec => rec.issueIds))],
       createdAt: prior?.createdAt ?? now, dueAt: principal.validUntil, dependencies: prior?.dependencies ?? [], resultRefs: prior?.resultRefs ?? [],
     };
@@ -114,14 +115,22 @@ export function applyTaskCommand(state: BusinessState, command: TaskCommand): Ta
   if (!task || !data) return { error: '本门店没有此任务。' };
   if (command.type === 'start_task') {
     if (task.status !== 'pending') return { error: '该任务当前不能启动。' };
-    if (task.type === 'trial' || task.type === 'campaign' || task.type === 'receiving') return { error: '请进入此任务对应的专项流程。' };
+    if (task.type === 'campaign') {
+      const plan = state.plans.find(row => row.id === task.planId);
+      const response = plan?.responses[command.storeId];
+      const today = businessDate(state.clock.now);
+      if (!plan || response?.status !== 'accepted' || !['published', 'active', 'withdrawn'].includes(plan.status) ||
+        today < plan.startsOn || today > plan.endsOn) return { error: '请在已采纳活动的有效日期内开始。' };
+    }
+    if (task.type === 'trial' || task.type === 'receiving') return { error: '请进入此任务对应的专项流程。' };
     return { data: updateTask(data, { ...task, status: 'active' }), eventType: 'task_started', refs: [task.id], payload: { taskId: task.id } };
   }
   if (!['pending', 'active', 'waiting'].includes(task.status)) return { error: '该任务已经结束，无法重复确认。' };
   if (command.type === 'complete_shelf_transfer') return executeTransfer(state, data, task, command);
-  if (task.cartId || task.type === 'receiving' || task.type === 'shelf_transfer' || task.type === 'verify' || task.type === 'trial' || task.type === 'campaign') {
+  if (task.cartId || task.type === 'receiving' || task.type === 'shelf_transfer' || task.type === 'verify' || task.type === 'trial') {
     return { error: '请先完成该任务对应的采购、收货、核验、补架或活动操作。' };
   }
+  if (task.type === 'campaign' && task.status !== 'active') return { error: '请先开始活动任务。' };
   if (task.type === 'follow_up' && Date.parse(state.clock.now) < Date.parse(task.dueAt)) {
     return { error: '复核日期尚未到达，可先查看当前事实。' };
   }
@@ -136,4 +145,27 @@ export function completeVerifiedTasks(data: StoreData, skuIds: Set<string>, even
     ? { ...task, status: 'complete' as const, completedAt: confirmedAt, resultRefs: [...task.resultRefs, eventId] }
     : task);
   return { ...data, tasks };
+}
+
+export function syncCampaignTask(state: BusinessState, storeId: StoreId, taskId: string): BusinessState {
+  const data = state.stores[storeId];
+  const task = data.tasks.find(row => row.id === taskId);
+  if (task?.type !== 'campaign' || !task.planId || (task.status !== 'active' && task.status !== 'complete')) return state;
+  const at = state.clock.now;
+  const plans = state.plans.map(plan => {
+    const response = plan.responses[storeId];
+    if (plan.id !== task.planId || !response || response.taskId !== taskId) return plan;
+    const responses = { ...plan.responses, [storeId]: { ...response,
+      status: task.status === 'active' ? 'active' as const : 'complete' as const,
+      ...(task.status === 'active' ? { startedAt: at } : { completedAt: at }),
+    } };
+    const finished = plan.targetStoreIds.every(id => id === storeId ? task.status === 'complete' :
+      ['complete', 'declined', 'cancelled'].includes(plan.responses[id]?.status ?? 'unseen'));
+    return { ...plan, status: plan.status === 'withdrawn' ? plan.status : finished ? 'complete' as const : 'active' as const, responses };
+  });
+  if (task.status === 'active') return { ...state, plans };
+  return { ...state, plans, stores: { ...state.stores, [storeId]: { ...data, evaluations: [...data.evaluations, {
+    id: `EVAL-${task.id}-CAMPAIGN`, storeId, taskId: task.id, planId: task.planId, metric: 'campaign_effect',
+    from: task.createdAt, to: at, actual: null, status: 'insufficient', evidenceRefs: task.resultRefs,
+  }] } } };
 }

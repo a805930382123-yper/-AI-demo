@@ -1,5 +1,7 @@
+import { applyPlatformCommand, type PlatformCommand } from '../domain/platform';
+import { applyLearningCommand, cancelUnfulfilledTrial, type LearningCommand } from '../domain/trial';
 import { applyFulfillmentCommand, type FulfillmentCommand } from '../domain/fulfillment';
-import { applyTaskCommand, completeVerifiedTasks, type TaskCommand } from '../domain/tasks';
+import { applyTaskCommand, completeVerifiedTasks, syncCampaignTask, type TaskCommand } from '../domain/tasks';
 import { runDueEvents, scheduleSeasonalStory, type ScenarioCommand } from './simulationService';
 import { applyDecisionCommand, type DecisionCommand } from '../domain/decisions';
 import { recomputeRecommendations } from '../domain/recommendations';
@@ -9,7 +11,7 @@ import { currentSellable, recordRetailSale, usableFact } from '../domain/storeLe
 import { businessDate, parseTime } from '../domain/time';
 import type { Actor, BusinessEvent, BusinessState, SkuId, StoreId, Weather } from '../domain/types';
 
-export type BusinessCommand = InventoryCommand | DecisionCommand | FulfillmentCommand | TaskCommand | ScenarioCommand
+export type BusinessCommand = InventoryCommand | DecisionCommand | FulfillmentCommand | TaskCommand | ScenarioCommand | PlatformCommand | LearningCommand
   | { type: 'set_weather'; id: string; weather: Weather }
   | { type: 'advance_clock'; id: string; targetTime: string }
   | { type: 'record_sale'; id: string; storeId: StoreId; skuId: SkuId; saleId: string; units: number; occurredAt: string };
@@ -61,6 +63,29 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
   if (state.commandIds.includes(command.id)) return duplicate(state);
 
   switch (command.type) {
+    case 'draft_plan':
+    case 'publish_plan':
+    case 'view_plan':
+    case 'respond_plan':
+    case 'withdraw_plan': {
+      const result = applyPlatformCommand(state, command);
+      if ('error' in result) return fail(state, result.error);
+      if ('duplicate' in result) return duplicate(state);
+      const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, result.actor);
+      return success(refreshAllDecisions(result.state), event);
+    }
+    case 'start_trial':
+    case 'confirm_memory':
+    case 'correct_memory':
+    case 'withdraw_memory':
+    case 'record_demand_signal':
+    case 'set_authorization': {
+      const result = applyLearningCommand(state, command);
+      if ('error' in result) return fail(state, result.error);
+      const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, 'owner');
+      return success(refreshStoreDecisions(result.state, command.storeId), event);
+    }
+
     case 'confirm_order':
     case 'dispatch_order':
     case 'record_receipt':
@@ -76,7 +101,11 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
       if ('duplicate' in result) return duplicate(state);
       const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, actorOverride ?? 'owner');
       const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
-      return success(refreshStoreDecisions(next, command.storeId), event);
+      const synchronized = command.type === 'start_task' || command.type === 'complete_task'
+        ? syncCampaignTask(next, command.storeId, command.taskId)
+        : command.type === 'cancel_order_units' && result.payload.status === 'cancelled'
+          ? cancelUnfulfilledTrial(next, command.storeId, result.data.orders.find(order => order.id === command.orderId)?.cartId) : next;
+      return success(refreshStoreDecisions(synchronized, command.storeId), event);
     }
     case 'arm_scenario': {
       const result = scheduleSeasonalStory(state, command);
@@ -98,7 +127,8 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
       if ('error' in result) return fail(state, result.error);
       const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, 'owner');
       const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
-      return success(refreshStoreDecisions(next, command.storeId), event);
+      const updated = command.type === 'cancel_cart' ? cancelUnfulfilledTrial(next, command.storeId, command.cartId) : next;
+      return success(refreshStoreDecisions(updated, command.storeId), event);
     }
     case 'set_weather': {
       if (!['normal', 'heat', 'rain'].includes(command.weather)) return fail(state, '请选择可用的模拟天气。');

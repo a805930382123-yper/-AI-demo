@@ -207,7 +207,7 @@ function createSkuSignals(data: StoreData, skuId: SkuId, facts: SkuFacts): Issue
   return signals;
 }
 
-function peerEvidence(state: BusinessState, data: StoreData, skuId: SkuId) {
+export function peerEvidence(state: BusinessState, data: StoreData, skuId: SkuId) {
   return state.peerSamples.flatMap(sample => {
     if (sample.region !== data.store.region || sample.format !== data.store.format) return [];
     const item = sample.products[skuId];

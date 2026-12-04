@@ -8,10 +8,11 @@ import { FulfillmentView } from './FulfillmentView';
 import type { Run } from './InventoryView';
 import type { StoreFacts } from './LedgerView';
 import { EstimateInput, ExternalPurchaseView } from './PurchaseInputs';
+import { StorePlans } from './StorePlans';
 import { TasksView } from './TasksView';
 import { Alert, Badge, Empty, RowButton, formatCents, formatDate, formatQuantity, newCommandId } from './shared';
 
-export type DecisionTab = 'recommendations' | 'carts' | 'external' | 'tasks' | 'orders' | 'review';
+export type DecisionTab = 'recommendations' | 'carts' | 'external' | 'tasks' | 'orders' | 'review' | 'plans';
 export type DecisionTarget = { type?: Recommendation['type']; recommendationId?: string; tab?: DecisionTab; taskId?: string; orderId?: string };
 type Category = Recommendation['type'] | 'all';
 type Notify = { text: string; error?: boolean };
@@ -163,7 +164,7 @@ function DecisionDetails({ state, facts, recommendation, run, onBack, onOpen, on
         <Badge tone={pending ? '' : 'neutral'}>{recommendationStatus[recommendation.status]}</Badge>
       </div>
       <div className="demo-actions">
-        <Badge tone="neutral">AI 经营建议</Badge>
+        <Badge tone={recommendation.source === 'platform' ? 'warning' : 'neutral'}>{recommendation.source === 'platform' ? '彩华商业推广' : 'AI 经营建议'}</Badge>
         {payload.p2 && <Badge tone="warning">P2 扩展</Badge>}
         {payload.estimateOnly && <Badge tone="warning">估算参考</Badge>}
         {!payload.estimateOnly && recommendation.trace?.blocked && <Badge tone="warning">采购条件待调整</Badge>}
@@ -353,9 +354,9 @@ function CartCard({ cart, state, run, onOpen }: { cart: PurchaseCart; state: Bus
   </article>;
 }
 
-export function DecisionView({ state, facts, target, run, onCount, showRecommendations = true, showPurchasing = true }: {
+export function DecisionView({ state, facts, target, run, onCount, showRecommendations = true, showPurchasing = true, operator = false }: {
   state: BusinessState; facts: StoreFacts; target?: DecisionTarget; run?: Run; onCount: (skuId: Product['id']) => void;
-  showRecommendations?: boolean; showPurchasing?: boolean;
+  showRecommendations?: boolean; showPurchasing?: boolean; operator?: boolean;
 }) {
   const [tab, setTab] = useState<DecisionTab>(target?.tab ?? (showRecommendations ? 'recommendations' : 'orders'));
   const [category, setCategory] = useState<Category>(target?.type ?? 'all');
@@ -386,10 +387,12 @@ export function DecisionView({ state, facts, target, run, onCount, showRecommend
         <button type="button" className="demo-tab" aria-pressed={tab === 'orders'} onClick={() => navigate({ tab: 'orders' })}><Truck size={16} /> 采购履约</button>
       </>}
       {run && <button type="button" className="demo-tab" aria-pressed={tab === 'external'} onClick={() => navigate({ tab: 'external' })}><Truck size={16} /> 外部采购</button>}
+      {run && <button type="button" className="demo-tab" aria-pressed={tab === 'plans'} onClick={() => navigate({ tab: 'plans' })}><CalendarDays size={16} /> 彩华活动</button>}
     </div>
     {tab === 'orders' ? <FulfillmentView key={orderId ?? ''} state={state} facts={facts} initialOrderId={orderId} run={run} />
       : tab === 'tasks' ? <TasksView key={taskId ?? ''} state={state} facts={facts} initialTaskId={taskId} run={run} onOpen={navigate} onCount={onCount} />
-      : tab === 'review' ? <EvaluationView facts={facts} />
+      : tab === 'review' ? <EvaluationView facts={facts} state={state} showPurchase={showPurchasing} operator={operator} />
+      : tab === 'plans' && run ? <StorePlans state={state} facts={facts} run={run} onOpen={navigate} />
       : tab === 'external' && run ? <ExternalPurchaseView state={state} facts={facts} run={run} /> : tab === 'carts' ? (facts.data.carts.length > 0
       ? [...facts.data.carts].reverse().map(cart => <CartCard key={cart.id} cart={cart} state={state} run={run} onOpen={navigate} />)
       : <section className="demo-card demo-stack"><h2>采购草稿</h2><Empty>采纳相关经营建议后，可以在这里确认采购清单。</Empty></section>)

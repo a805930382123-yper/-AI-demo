@@ -1,23 +1,27 @@
 import { useRef, useState } from 'react';
 import {
-  Archive, Boxes, BrainCircuit, Building2, ClipboardList, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
+  Archive, Boxes, BrainCircuit, Building2, ChartNoAxesCombined, ClipboardList, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
   type LucideIcon,
 } from 'lucide-react';
 import type { BusinessState, Issue, SkuId, StoreId } from '../domain/types';
+import { selectStorePlans } from '../domain/platform';
 import { addDays, formatClock } from '../domain/time';
 import type { BusinessCommand, CommandResult } from '../services/businessService';
-import { selectOperatorFacts, selectStoreFacts } from '../selectors/business';
+import { operatorStoreLabel, selectOperatorFacts, selectStoreFacts } from '../selectors/business';
 import { DecisionShortcuts, DecisionView, type DecisionTarget } from './DecisionView';
 import { DiagnosisView, Priorities } from './DiagnosisView';
+import { EvaluationView } from './EvaluationView';
 import { EventTimeline } from './EventTimeline';
 import { InventoryView, type InventoryTarget } from './InventoryView';
 import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
+import { MemoryView } from './MemoryView';
+import { PlatformView, ResourceEvidence } from './PlatformView';
 import { SpacesView } from './SpacesView';
 import { Alert, Badge, Empty, RowButton, newCommandId } from './shared';
 import './demo.css';
 
 type View = 'mobile' | 'engine' | 'admin';
-type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces' | 'decisions';
+type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces' | 'decisions' | 'memory' | 'evaluation' | 'resources' | 'execution';
 type PageLink = { id: Page; label: string; icon: LucideIcon };
 
 const views = [
@@ -37,11 +41,15 @@ const menu: Record<View, PageLink[]> = {
     { id: 'ledger', label: '数据与货盘', icon: Boxes },
     { id: 'diagnosis', label: '经营诊断', icon: BrainCircuit },
     { id: 'decisions', label: '决策与任务', icon: ClipboardList },
+    { id: 'memory', label: '记忆中枢', icon: BrainCircuit },
+    { id: 'evaluation', label: '效果评估', icon: ChartNoAxesCombined },
   ],
   admin: [
     { id: 'overview', label: '运营总览', icon: House },
     { id: 'ledger', label: '门店资产', icon: Archive },
     { id: 'decisions', label: '经营机会', icon: ClipboardList },
+    { id: 'resources', label: '资源与策略', icon: Boxes },
+    { id: 'execution', label: '执行与成效', icon: ChartNoAxesCombined },
     { id: 'profile', label: '数据与权限', icon: UserRound },
   ],
 };
@@ -54,7 +62,32 @@ interface Props {
   storageError?: string;
 }
 
-function Profile({ facts, view }: { facts: StoreFacts; view: View }) {
+const authorizationNames = { assets: '门店及建档状态', purchasing: '采购记录', operationSummary: '经营汇总', operationDetail: '经营明细' } as const;
+
+function AuthorizationEditor({ facts, run }: { facts: StoreFacts; run: Props['run'] }) {
+  const [authorization, setAuthorization] = useState(facts.store.authorization);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  return <details className="demo-disclosure">
+    <summary>管理彩华授权</summary>
+    <div className="demo-stack">
+      <fieldset className="demo-check-list"><legend>查看范围</legend>
+        {(Object.entries(authorizationNames) as [keyof typeof authorizationNames, string][]).map(([key, name]) => <label key={key}>
+          <input type="checkbox" checked={authorization[key]} onChange={event => {
+            const checked = event.currentTarget.checked;
+            setAuthorization(current => ({ ...current, [key]: checked }));
+          }} />{name}
+        </label>)}
+      </fieldset>
+      <div><button type="button" className="demo-button compact" onClick={() => {
+        const result = run({ type: 'set_authorization', id: newCommandId('authorization'), storeId: facts.store.id, authorization });
+        setNotice(result.ok ? { text: '模拟授权已更新。' } : { text: result.error, error: true });
+      }}>确认授权范围</button></div>
+      {notice && <Alert error={notice.error}>{notice.text}</Alert>}
+    </div>
+  </details>;
+}
+
+function Profile({ facts, view, run, onMemory }: { facts: StoreFacts; view: View; run: Props['run']; onMemory: () => void }) {
   const { store } = facts;
   return <div className="demo-stack">
     {(view !== 'admin' || store.authorization.assets) && <section className="demo-card demo-stack">
@@ -69,6 +102,7 @@ function Profile({ facts, view }: { facts: StoreFacts; view: View }) {
         {view !== 'admin' && <div><dt>数据来源</dt><dd>{store.dataSources.join('、') || '暂无数据来源'}</dd></div>}
       </dl>
     </section>}
+    {view === 'mobile' && <section className="demo-card"><RowButton title="门店记忆" detail="店主确认的经营约束与顾客需求" onClick={onMemory} /></section>}
     <section className="demo-card demo-stack">
       <div className="demo-heading"><h2>彩华查看授权</h2><Badge tone="neutral">模拟</Badge></div>
       <dl className="demo-data-list">
@@ -77,6 +111,7 @@ function Profile({ facts, view }: { facts: StoreFacts; view: View }) {
         <div><dt>经营汇总</dt><dd>{store.authorization.operationSummary ? '已授权' : '未授权'}</dd></div>
         <div><dt>经营明细</dt><dd>{store.authorization.operationDetail ? '已授权' : '未授权'}</dd></div>
       </dl>
+      {view === 'mobile' && <AuthorizationEditor key={store.id} facts={facts} run={run} />}
     </section>
   </div>;
 }
@@ -106,7 +141,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const isMobile = view === 'mobile';
   const viewInfo = views.find(item => item.id === view)!;
   const ViewIcon = viewInfo.icon;
-  const selectedPage = page === 'inventory' || page === 'spaces' || (isMobile && page === 'diagnosis') ? 'ledger' : page;
+  const selectedPage = page === 'inventory' || page === 'spaces' || (isMobile && page === 'diagnosis') ? 'ledger' : isMobile && page === 'memory' ? 'profile' : page;
   const pageTitle = menu[view].find(item => item.id === page)?.label ?? (page === 'spaces' ? '空间档案' : menu[view][0].label);
 
   const navigate = (next: Page) => {
@@ -168,7 +203,11 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const navigation = <nav className={isMobile ? 'demo-phone-nav' : ''} aria-label={isMobile ? '门店导航' : '工作台导航'}>
     {menu[view].map(({ id, label, icon: Icon }) => <button key={id} type="button" className="demo-tab" aria-pressed={selectedPage === id} onClick={() => navigate(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
   </nav>;
-  const content = !facts ? <Empty>{view === 'admin' ? '该门店未开放资产查看授权。' : '没有可用的门店档案。'}</Empty>
+  const content = page === 'resources' || page === 'execution'
+    ? <PlatformView key={page} state={state} entry={page === 'resources' ? 'resource' : 'execution'} run={run} />
+    : !facts ? (view === 'admin' && page === 'decisions'
+    ? <PlatformView key="demand" state={state} entry="demand" run={run} />
+    : <Empty>{view === 'admin' ? '该门店未开放资产查看授权。' : '没有可用的门店档案。'}</Empty>)
     : page === 'ledger' ? <div className="demo-stack">
       {view !== 'admin' && <div className="demo-actions">
         {isMobile && <button type="button" className="demo-button compact" onClick={() => openInventory()}>智能盘点</button>}
@@ -185,18 +224,25 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? ''}`} state={state} facts={facts} mobile={isMobile}
       initialIssueId={issueId} onCount={skuId => openInventory({ skuId })}
       onRecommendation={recommendation => openDecision({ recommendationId: recommendation.id, type: recommendation.type })} />
-    : page === 'decisions' ? view === 'admin' && !(facts.store.authorization.operationDetail || facts.store.authorization.purchasing)
-      ? <Empty>本店未授权查看经营建议及履约。</Empty>
-      : <DecisionView key={`${view}:${facts.store.id}:${decisionTarget?.recommendationId ?? decisionTarget?.type ?? decisionTarget?.taskId ?? decisionTarget?.orderId ?? decisionTarget?.tab ?? ''}`}
+    : page === 'decisions' ? <div className="demo-stack">
+      {view === 'admin' && <PlatformView key="demand" state={state} entry="demand" run={run} />}
+      {view === 'admin' && !(facts.store.authorization.operationDetail || facts.store.authorization.purchasing)
+        ? <Empty>本店未授权查看经营建议及履约。</Empty>
+        : <DecisionView key={`${view}:${facts.store.id}:${decisionTarget?.recommendationId ?? decisionTarget?.type ?? decisionTarget?.taskId ?? decisionTarget?.orderId ?? decisionTarget?.tab ?? ''}`}
         state={state} facts={facts} target={decisionTarget} run={isMobile ? run : undefined} onCount={skuId => openInventory({ skuId })}
-        showRecommendations={view !== 'admin' || facts.store.authorization.operationDetail} showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} />
-    : page === 'profile' ? <Profile facts={facts} view={view} />
+        showRecommendations={view !== 'admin' || facts.store.authorization.operationDetail} showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} operator={view === 'admin'} />}</div>
+    : page === 'profile' ? <Profile facts={facts} view={view} run={run} onMemory={() => navigate('memory')} />
+    : page === 'memory' ? <MemoryView key={facts.store.id} state={state} facts={facts} run={isMobile ? run : undefined} onOpen={openDecision} />
+    : page === 'evaluation' ? <EvaluationView facts={facts} state={state} />
     : <div className="demo-stack">
       {isMobile && <section className="demo-card demo-hero">
         <h1>今日经营</h1>
         <p>{facts.store.region} · {facts.store.format}</p>
       </section>}
       {isMobile && <DecisionShortcuts state={state} facts={facts} onOpen={openDecision} />}
+      {isMobile && selectStorePlans(state, facts.store.id).length > 0 && <section className="demo-card">
+        <RowButton title="彩华活动" detail="查看本店收到的推广和试卖计划" onClick={() => openDecision({ tab: 'plans' })} />
+      </section>}
       {isMobile && <Priorities state={state} facts={facts} openIssue={openIssue} onCount={issue => openInventory({ skuId: issue.skuId })} />}
       {isMobile && facts.data.tasks.some(task => ['pending', 'active', 'waiting'].includes(task.status)) && <section className="demo-card demo-stack">
         <h2>任务进度</h2>
@@ -205,6 +251,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
       </section>}
       <CoverageSection facts={facts} allowed={view !== 'admin' || facts.store.authorization.operationSummary} />
       {!isMobile && <EventTimeline state={state} facts={facts} operator={view === 'admin'} />}
+      {view === 'engine' && <ResourceEvidence state={state} storeId={facts.store.id} />}
       <section className="demo-card demo-stack">
         <h2>{isMobile ? '经营工具' : '门店档案入口'}</h2>
         <RowButton title={view === 'admin' ? '查看门店资产' : '查看货盘档案'} detail="商品、库存和在途" onClick={() => navigate('ledger')} />
@@ -230,7 +277,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
             <Badge tone="neutral">模拟数据</Badge>
             <label htmlFor="demo-store">样板门店</label>
             <select id="demo-store" className="demo-select" value={store?.id ?? ''} onChange={event => changeStore(event.currentTarget.value as StoreId)}>
-              {stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {stores.map(item => <option key={item.id} value={item.id}>{view === 'admin' ? operatorStoreLabel(item) : item.name}</option>)}
             </select>
           </div>
           <div className="demo-control-group">

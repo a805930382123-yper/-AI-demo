@@ -22,6 +22,8 @@ function createStoreProfiles(): Store[] {
         storageBySku: { 'SKU-001': 360 },
         trialBudgetCents: 15000,
         trialCapacity: 30,
+        trialBudgetBySku: { 'SKU-009': 15000 },
+        trialCapacityBySku: { 'SKU-009': 30 },
       },
       authorization: { assets: true, purchasing: true, operationSummary: true, operationDetail: true },
       assortmentComplete: true,

@@ -1,5 +1,5 @@
 import { coordinatePurchase, dailyWindow, seasonalWindows, type PurchaseDecision } from './decisionEngine';
-import { diagnoseSkuFacts } from './diagnosis';
+import { diagnoseSkuFacts, peerEvidence } from './diagnosis';
 import { addDays, businessDate } from './time';
 import type { BusinessState, DemandWindow, Issue, Recommendation, SkuId, StoreId } from './types';
 
@@ -27,36 +27,42 @@ function purchaseProposal(
   };
 }
 
-function trialProposal(state: BusinessState, storeId: StoreId, base: Proposal): Proposal | null {
+export function calculateTrialQuote(state: BusinessState, storeId: StoreId, skuId: SkuId) {
   const data = state.stores[storeId];
-  const { skuId } = base;
   const product = state.products[skuId];
   const resource = state.resources.find(item => item.type === 'trial' && item.skuIds.includes(skuId));
-  if (!resource || (skuId === 'SKU-009' && !data.demandSignals.some(signal => signal.confirmed && signal.subject === skuId))) return null;
-  const sample = state.peerSamples.flatMap(item => {
-    const row = item.products[skuId];
-    return row?.carries && row.quality === 'verified' && row.weeklyUnits !== null ? [row.weeklyUnits] : [];
-  }).sort((left, right) => left - right);
+  if (!data || !product || !resource) return null;
+  const sample = peerEvidence(state, data, skuId).map(item => item.units).sort((left, right) => left - right);
   if (!sample.length) return null;
   const center = Math.floor(sample.length / 2);
   const median = sample.length % 2 ? sample[center] : (sample[center - 1] + sample[center]) / 2;
-  const budget = data.store.constraints.trialBudgetCents;
-  const capacity = data.store.constraints.trialCapacity;
+  const budget = data.store.constraints.trialBudgetBySku?.[skuId] ?? data.store.constraints.trialBudgetCents;
+  const capacity = data.store.constraints.trialCapacityBySku?.[skuId] ?? data.store.constraints.trialCapacity;
   if (budget === null || capacity === null) return null;
-  const cost = resource.costPerPackCents ?? product.costPerPackCents;
+  const costPerPackCents = resource.costPerPackCents ?? product.costPerPackCents;
   const basePacks = Math.ceil(median / product.packSize);
   const memory = data.memories.filter(entry => entry.status === 'active' && entry.scope === 'first_trial' && entry.key === 'max_packs' &&
     typeof entry.value === 'number' && entry.value > 0 && (!entry.expiresAt || Date.parse(entry.expiresAt) > Date.parse(state.clock.now)));
-  const packs = Math.min(basePacks, Math.floor(budget / cost), Math.floor(capacity / product.packSize),
+  const packs = Math.min(basePacks, Math.floor(budget / costPerPackCents), Math.floor(capacity / product.packSize),
     ...memory.map(entry => Number(entry.value)));
-  if (!packs) return null;
+  return { packs, basePacks, costPerPackCents, median, sampleSize: sample.length, budget, capacity, resourceId: resource.id,
+    memoryRefs: memory.map(entry => `${entry.id}@${entry.version}`) };
+}
+
+function trialProposal(state: BusinessState, storeId: StoreId, base: Proposal): Proposal | null {
+  const { skuId } = base;
+  if (skuId === 'SKU-009' && !state.stores[storeId].demandSignals.some(signal => signal.confirmed && signal.subject === skuId)) return null;
+  const quote = calculateTrialQuote(state, storeId, skuId);
+  if (!quote?.packs) return null;
+  const { packs, basePacks, median, sampleSize, budget, capacity, resourceId, memoryRefs, costPerPackCents } = quote;
+  const product = state.products[skuId];
   return {
-    ...base, type: 'trial', memoryRefs: memory.map(entry => `${entry.id}@${entry.version}`),
-    payload: { packs, units: packs * product.packSize, amountCents: packs * cost, resourceId: resource.id,
+    ...base, type: 'trial', memoryRefs,
+    payload: { packs, units: packs * product.packSize, amountCents: packs * costPerPackCents, resourceId,
       window: { from: businessDate(state.clock.now), to: businessDate(state.clock.now), source: 'trial', skuId } },
-    rationale: [`${sample.length} 家经营同品样本周销量中位数 ${median} ${product.retailUnit}，基础 ${basePacks} 箱。`,
+    rationale: [`${sampleSize} 家经营同品样本周销量中位数 ${median} ${product.retailUnit}，基础 ${basePacks} 箱。`,
       `新品预算 ${budget / 100} 元、预留 ${capacity} ${product.retailUnit}。`,
-      ...(memory.length ? [`首次试卖记忆将数量约束为 ${packs} 箱。`] : []),
+      ...(memoryRefs.length ? [`首次试卖记忆将数量约束为 ${packs} 箱。`] : []),
       '本建议依据店内需求和同类数据，平台推广的采纳独立记录。'],
   };
 }
@@ -172,7 +178,7 @@ export function recomputeRecommendations(state: BusinessState, storeId: StoreId)
   const data = state.stores[storeId];
   const now = state.clock.now;
   const candidates = new Map(createProposals(state, storeId).map(rec => [proposalKey(rec), rec]));
-  const latest = new Map(data.recommendations.map(rec => [proposalKey(rec), rec]));
+  const latest = new Map(data.recommendations.filter(rec => rec.source !== 'platform').map(rec => [proposalKey(rec), rec]));
   const recommendations = data.recommendations.map(rec => {
     if (rec.status !== 'pending' || latest.get(proposalKey(rec)) !== rec) return rec;
     const candidate = candidates.get(proposalKey(rec));

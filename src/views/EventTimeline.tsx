@@ -1,6 +1,7 @@
 import { Activity } from 'lucide-react';
 import { useState } from 'react';
 import type { BusinessState } from '../domain/types';
+import { selectOperatorEvents } from '../selectors/business';
 import type { StoreFacts } from './LedgerView';
 import { Badge, Empty, formatDate } from './shared';
 
@@ -14,19 +15,16 @@ const eventLabels: Record<string, string> = {
   order_shortage_reported: '确认缺货待补送', order_units_cancelled: '取消未收数量', order_rescheduled: '调整到货时间',
   task_started: '开始任务', task_completed: '登记任务结果', shelf_transfer_completed: '确认补架', scenario_armed: '安排模拟故事线',
   seasonal_reviewed: '生成节日复盘', scheduled_event_rejected: '模拟事件未执行',
+  plan_drafted: '保存平台计划草稿', plan_published: '发布平台计划', plan_viewed: '门店查看平台计划', plan_accepted: '门店采纳平台计划',
+  plan_declined: '门店拒绝平台计划', plan_deferred: '门店暂缓平台计划', plan_withdrawn: '撤回平台计划',
+  trial_started: '开始试卖', trial_reviewed: '完成试卖复盘', authorization_set: '更新门店授权', demand_signal_recorded: '确认顾客需求',
+  memory_confirmed: '确认长期记忆', memory_corrected: '更正长期记忆', memory_withdrawn: '撤回长期记忆',
 };
-const purchaseEvent = /^(?:cart_|order_|receipt_|external_purchase_)/u;
 const actorLabels = { owner: '店主', operator: '彩华', system: '模拟系统' };
 
 export function EventTimeline({ state, facts, operator }: { state: BusinessState; facts: StoreFacts; operator: boolean }) {
   const [showAll, setShowAll] = useState(false);
-  const authorization = facts.store.authorization;
-  const events = [...state.events].reverse().filter(event => {
-    if (!event.storeId) return !operator;
-    if (event.storeId !== facts.store.id) return false;
-    if (!operator) return true;
-    return purchaseEvent.test(event.type) ? authorization.purchasing : authorization.operationDetail;
-  });
+  const events = [...(operator ? selectOperatorEvents(state, facts.store.id) : state.events.filter(event => !event.storeId || event.storeId === facts.store.id))].reverse();
   const visible = showAll ? events : events.slice(0, 8);
   return <section className="demo-card demo-stack" aria-label="业务事件">
     <div className="demo-heading"><h2><Activity size={16} /> 业务事件</h2><Badge tone="neutral">{events.length} 条</Badge></div>
