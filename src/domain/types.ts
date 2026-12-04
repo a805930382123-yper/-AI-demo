@@ -18,8 +18,11 @@ export interface Store {
     waterCapacity: number | null;
     coverageDays: number | null;
     coverageBySku: Partial<Record<SkuId, number>>;
+    safetyUnitsBySku?: Partial<Record<SkuId, number>>;
+    leadDaysBySku?: Partial<Record<SkuId, number>>;
     trialBudgetCents: number | null;
     trialCapacity: number | null;
+    trialCapacityBySku?: Partial<Record<SkuId, number>>;
   };
   authorization: ('operations' | 'ledger' | 'purchase' | 'onboarding')[];
 }
@@ -34,6 +37,7 @@ export interface Product {
   purchaseUnit: '箱';
   packCostCents: number;
   retailPriceCents: number;
+  minOrderPacks?: number;
 }
 
 export interface StoreAssortment {
@@ -135,6 +139,36 @@ export interface PurchaseLine {
   packSize: number;
   units: number;
   packPriceCents: number;
+  trial?: boolean;
+}
+
+export type DemandKind = 'daily' | 'holiday' | 'trial';
+export type Weather = 'normal' | 'hot' | 'rain';
+
+export interface DemandDay {
+  date: string;
+  units: number;
+  kind: DemandKind;
+}
+
+export interface PurchaseCalculation extends PurchaseLine {
+  demand: DemandDay[];
+  startingUnits: number;
+  incomingUnits: number;
+  reservedUnits: number;
+  demandUnits: number;
+  safetyUnits: number;
+  netUnits: number;
+  recommendedPacks: number;
+  orderPacks: number;
+  amountCents: number;
+  saleableUnits: number;
+  deliveryDate: string;
+  capacity: number | null;
+  budgetCents: number | null;
+  blockers: string[];
+  shortages: { date: string; units: number }[];
+  forecast: { date: string; received: number; reserved: number; demand: number; projected: number }[];
 }
 
 export interface PurchaseCart {
@@ -142,10 +176,14 @@ export interface PurchaseCart {
   storeId: StoreId;
   demandWindows: { start: string; end: string }[];
   linkedRecommendationIds: string[];
-  lines: PurchaseLine[];
+  lines: PurchaseCalculation[];
+  overrides: Partial<Record<SkuId, number>>;
+  pauseExceptions: SkuId[];
+  blockers: string[];
   status: 'editing' | 'confirmed' | 'handed-off' | 'cancelled' | 'expired' | 'review';
   version: number;
   quotedPriceCents: number;
+  confirmedDataVersion?: number;
 }
 
 export interface Order {
@@ -169,6 +207,7 @@ export interface Receipt {
 
 export type EvidenceValue = string | number | boolean | null;
 export type DiagnosisView = 'focus' | 'area' | 'full';
+export type RecommendationKind = 'replenish' | 'shelf' | 'pause' | 'expiry' | 'quarantine' | 'trial' | 'holiday' | 'verify' | 'estimate';
 
 export interface Issue {
   issueId: string;
@@ -191,7 +230,15 @@ export interface Recommendation {
   recommendationId: string;
   storeId: StoreId;
   linkedIssueIds: string[];
-  type: string;
+  type: RecommendationKind;
+  subjectKey: string;
+  skuId: SkuId;
+  title: string;
+  priority: Issue['severity'];
+  confidence: 'verified' | 'estimated' | 'pending';
+  evidenceRefs: string[];
+  purchase?: PurchaseCalculation;
+  decision?: { at: number; reason?: string; until?: number; originalPacks?: number; selectedPacks?: number };
   payload: Record<string, EvidenceValue>;
   rationale: string[];
   dataVersion: number;
@@ -232,6 +279,7 @@ export interface PlatformResource {
   initialPacks?: number;
   sellThroughTarget?: number;
   expansion?: 'P2';
+  requiresSkuDemand?: boolean;
 }
 
 export interface PlatformPlan {
@@ -288,6 +336,23 @@ export interface DemandSignal {
   categoryId: string;
   confirmed: boolean;
   observedAt: number;
+  skuId?: SkuId;
+}
+
+export interface SeasonalForecast {
+  forecastId: string;
+  storeId: StoreId;
+  skuId: SkuId;
+  days: { date: string; normal: number; hot: number; rain: number }[];
+}
+
+export interface ExternalPurchaseReport {
+  reportId: string;
+  skuId: SkuId;
+  packs: number;
+  arrived: boolean;
+  expectedAt: number;
+  status: 'pending' | 'confirmed';
 }
 
 export interface PeerSample {
@@ -318,4 +383,8 @@ export interface StoreLedger {
   carts: PurchaseCart[];
   memories: Memory[];
   evaluations: Evaluation[];
+  weather: Weather;
+  purchasePauses: { skuId: SkuId; until: number; recommendationId: string }[];
+  externalPurchases: ExternalPurchaseReport[];
+  salesEstimates: { skuId: SkuId; dailyUnits: number; noIncoming: boolean; eventId: string }[];
 }

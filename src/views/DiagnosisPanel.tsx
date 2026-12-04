@@ -8,8 +8,6 @@ const statuses: Record<Issue['status'], string> = {
   pending: '待核实', confirmed: '已确认', working: '处理中', 'follow-up': '待复核', resolved: '已解决', excluded: '已排除',
 };
 
-export const actionLabels = { replenish: '日常进货', pause: '暂停进货', clear: '促销活动', introduce: '新品试卖' };
-
 function IssueCard({ issue, onVerify }: { issue: Issue; onVerify?: (skuId: SkuId) => void }) {
   return <details className="fact-row r2-issue" data-issue-id={issue.issueId}>
     <summary><strong>{issue.title}</strong><small>{statuses[issue.status]}</small></summary>
@@ -52,26 +50,6 @@ export function DiagnosisPanel({ ledger, facts, onVerify }: {
       {facts.effectiveCount !== facts.assortmentCount && <p>当前可分析已核实部分。其余商品的总库存、全店金额和周转待核实。</p>}
     </div>}
     {!issues.length && <p className="fact-empty">{view === 'area' && !ledger.locations.length ? '暂无已核实区域。' : '这个视角暂无待处理问题。'}</p>}
-    {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} />)}
-  </section>;
-}
-
-const actionIssueTypes: Record<keyof typeof actionLabels, string[]> = {
-  replenish: ['stock-shortage', 'stock-anomaly', 'shelf-gap', 'verify-stock'],
-  pause: ['slow-stock'],
-  clear: ['expiring-batch', 'expired-batch', 'slow-stock'],
-  introduce: [],
-};
-
-export function ActionEntry({ ledger, onVerify }: { ledger: StoreLedger; onVerify: (skuId: SkuId) => void }) {
-  const [action, setAction] = useState<keyof typeof actionLabels>('replenish');
-  const issues = selectDiagnosis(ledger, 'focus').filter(row => actionIssueTypes[action].includes(row.type));
-  return <section aria-label="经营动作">
-    <div className="fact-overview"><h2>经营动作</h2></div>
-    <div className="r2-tabs">{(Object.entries(actionLabels) as [keyof typeof actionLabels, string][]).map(([key, label]) =>
-      <button className="button secondary small" type="button" aria-pressed={action === key} key={key} onClick={() => setAction(key)}>{label}</button>)}</div>
-    <div className="fact-overview"><h3>{actionLabels[action]}</h3></div>
-    <p className="fact-empty">可先查看已发现的经营问题，建议计算将在下一轮接入。</p>
     {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} />)}
   </section>;
 }

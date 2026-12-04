@@ -2,7 +2,8 @@ import { BatteryFull, Store, Wifi } from 'lucide-react';
 import { useState } from 'react';
 import type { DataQuality, FactSource, InventoryFact, Product, SkuId, StoreLedger, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
-import { ActionEntry, DiagnosisPanel } from './DiagnosisPanel';
+import { DiagnosisPanel } from './DiagnosisPanel';
+import DecisionBoard from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import './store-facts.css';
 
@@ -98,14 +99,15 @@ export default function StoreFactView({ view, facts, ledger, products, execute }
     </header>
     <nav className="fact-navigation" aria-label="货盘工具">
       {(Object.entries(navigation) as [keyof typeof navigation, string][]).filter(([key]) => key === 'ledger' ||
-        (facts.canSeeLedger && (key === 'diagnosis' || view === 'mobile'))).map(([key, title]) =>
+        (facts.canSeeLedger && (key !== 'count' || view === 'mobile'))).map(([key, title]) =>
         <button key={key} className="button subtle small" aria-pressed={section === key} onClick={() => setSection(key)}>{title}</button>)}
     </nav>
     <div className="fact-body" key={section}>
       {section === 'ledger' && ledgerPanel}
       {section === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock} />}
       {section === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} onVerify={view === 'mobile' ? onVerify : undefined} />}
-      {section === 'actions' && <ActionEntry ledger={ledger} onVerify={onVerify} />}
+      {section === 'actions' && <DecisionBoard ledger={ledger} products={products} now={facts.clock}
+        execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined} />}
     </div>
   </>;
 

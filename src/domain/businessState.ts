@@ -1,5 +1,5 @@
 import type { BusinessEvent, SimulationClock } from './events';
-import type { PeerSample, PlatformPlan, PlatformResource, Product, StoreLedger } from './types';
+import type { PeerSample, PlatformPlan, PlatformResource, Product, SeasonalForecast, StoreLedger } from './types';
 
 export interface BusinessState {
   clock: SimulationClock;
@@ -8,5 +8,6 @@ export interface BusinessState {
   peerSamples: PeerSample[];
   resources: PlatformResource[];
   plans: PlatformPlan[];
+  seasonalForecasts: SeasonalForecast[];
   events: BusinessEvent[];
 }

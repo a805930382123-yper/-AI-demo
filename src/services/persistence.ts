@@ -31,6 +31,40 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function parseDecisionCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
+  const store = business.stores.find(row => row.store.storeId === input.storeId)?.store;
+  if (!store) return null;
+  const base = { storeId: store.storeId, commandId };
+  const { type } = input;
+  if (type === 'set-forecast-settings' && (input.weather === 'normal' || input.weather === 'hot' || input.weather === 'rain') &&
+    (input.purchaseBudgetCents === null || typeof input.purchaseBudgetCents === 'number')) {
+    return { ...base, type, weather: input.weather, purchaseBudgetCents: input.purchaseBudgetCents };
+  }
+  if ((type === 'decide-recommendation' || type === 'add-to-cart') && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
+    const linked = { ...base, recommendationId: input.recommendationId, revision: input.revision };
+    if (type === 'add-to-cart') return { ...linked, type };
+    if ((input.choice === 'accept' || input.choice === 'decline' || input.choice === 'defer') &&
+      (input.reason === undefined || typeof input.reason === 'string')) return { ...linked, type, choice: input.choice, reason: input.reason };
+  }
+  const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;
+  if ((type === 'confirm-cart' || type === 'confirm-demo-order' || type === 'cancel-cart' || type === 'edit-cart') &&
+    typeof input.cartId === 'string' && typeof input.version === 'number') {
+    const cart = { ...base, cartId: input.cartId, version: input.version };
+    if (type !== 'edit-cart') return { ...cart, type };
+    if (skuId && typeof input.packs === 'number' && (input.allowPause === undefined || typeof input.allowPause === 'boolean')) {
+      return { ...cart, type, skuId, packs: input.packs, allowPause: input.allowPause };
+    }
+  }
+  if (type === 'set-sales-estimate' && skuId && typeof input.dailyUnits === 'number' && typeof input.noIncoming === 'boolean') {
+    return { ...base, type, skuId, dailyUnits: input.dailyUnits, noIncoming: input.noIncoming };
+  }
+  if (type === 'report-external-purchase' && skuId && typeof input.packs === 'number' && typeof input.arrived === 'boolean' && typeof input.expectedAt === 'number') {
+    return { ...base, type, skuId, packs: input.packs, arrived: input.arrived, expectedAt: input.expectedAt };
+  }
+  if (type === 'confirm-external-purchase' && typeof input.reportId === 'string') return { ...base, type, reportId: input.reportId };
+  return null;
+}
+
 function parseInventoryCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
   const ledger = business.stores.find(row => row.store.storeId === input.storeId);
   if (!ledger || typeof input.sessionId !== 'string') return null;
@@ -95,7 +129,7 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
       command = { type: input.type, commandId: input.commandId, storeId: store.store.storeId, skuId: product.skuId,
         units: input.units, observedAt: input.observedAt };
     } else {
-      command = parseInventoryCommand(input, business, input.commandId);
+      command = parseInventoryCommand(input, business, input.commandId) ?? parseDecisionCommand(input, business, input.commandId);
     }
     if (!command) return fresh;
     let result = dispatchCommand(business, command);

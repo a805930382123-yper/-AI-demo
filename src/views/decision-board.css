@@ -1,0 +1,22 @@
+.r3-card-value { text-align: right; }
+.r3-card-body { padding: 8px 6px; font-size: 12px; line-height: 1.5; }
+.r3-calculation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; font-size: 12px; }
+.r3-calculation dt { color: var(--muted); }
+.r3-calculation dd { margin: 0; font-weight: 700; }
+.r3-forecast { margin: 7px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; }
+.r3-forecast summary { display: list-item; padding: 2px; min-height: auto; }
+.r3-forecast summary::after { display: none; }
+.r3-forecast p, .r3-history p, .r3-record small { overflow-wrap: anywhere; }
+.r3-forecast table { width: 100%; font-variant-numeric: tabular-nums; text-align: right; }
+.r3-forecast td, .r3-forecast th { padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.r3-warning { color: var(--warm); background: var(--warm-bg); padding: 4px 8px; margin-block: 4px; font-size: 12px; }
+.r3-history, .r3-cart { padding: 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--white); font-size: 13px; }
+.r3-history > summary { cursor: pointer; font-weight: 700; }
+.r3-cart h4 { margin: 0 0 3px; color: var(--green); font-weight: 700; }
+.r3-record { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 7px; font-size: 12px; }
+.r3-record small { display: block; color: var(--muted); }
+.r3-options { display: grid; gap: 5px; border: 1px solid var(--line); padding: 8px; margin: 7px 0; font-size: 12px; }
+.r3-options > input, .r3-options > select { padding: 6px; border: 1px solid var(--line); border-radius: 5px; }
+.r3-cart .quantity { display: inline-flex; align-items: center; gap: 3px; margin-top: 5px; }
+.r3-cart .quantity button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 5px; }
+.r3-cart .quantity input { width: 42px; text-align: center; border: 1px solid var(--line); border-radius: 5px; padding: 5px; }

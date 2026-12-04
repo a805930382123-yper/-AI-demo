@@ -1,4 +1,5 @@
 import { dayMs, historicalWindow, simulationDay } from './dates.ts';
+import { coordinatePurchase, openOrders, regularDemand } from './purchasePlanning.ts';
 import type { DiagnosisView, Issue, LocationId, Product, StoreLedger } from './types';
 
 type Signal = Pick<Issue, 'type' | 'subjectKey' | 'title' | 'detail' | 'skuId' | 'locationIds' | 'severity' | 'evidenceRefs'> & { verified: boolean };
@@ -64,15 +65,12 @@ export function refreshIssues(ledger: StoreLedger, products: Product[], now: num
           detail: `近 28 天售出 ${sold} ${retailUnit}，库存 ${known} ${retailUnit}，${sold === 0 ? '暂无动销' : `覆盖约 ${Math.round(known * 28 / sold)} 天`}。`,
           severity: 'plan', verified: true, evidenceRefs: [item.total.eventId, ...timeline.map(row => row.eventId)] });
       }
-      const coverage = store.constraints.coverageBySku[skuId] ?? store.constraints.coverageDays;
-      if (salesDays === 28 && coverage && sold > 0 && !zeroDays) {
-        const through = now + coverage * dayMs;
-        const incoming = ledger.orders.filter(order => order.expectedAt <= through && ['confirmed', 'shipping', 'partial', 'exception'].includes(order.status));
-        const units = incoming.flatMap(order => order.lines).filter(row => row.skuId === skuId)
-          .reduce((sum, row) => sum + row.units - row.receivedUnits - row.cancelledUnits, 0);
-        const need = Math.ceil(sold / 28 * coverage);
-        if (need > known + units) signals.push({ ...input, type: 'stock-shortage', title: `${name}库存不足`,
-          detail: `近 28 天销量 ${sold} ${retailUnit}。覆盖 ${coverage} 天预计需要 ${need}，现有 ${known}，相关在途 ${units}。`,
+      if (salesDays === 28 && sold > 0) {
+        const regular = regularDemand(ledger, product, now, timeline);
+        const quote = coordinatePurchase(ledger, product, regular.days, now, { useReservations: false });
+        const incoming = openOrders(ledger.orders).filter(order => order.lines.some(line => line.skuId === skuId));
+        if (quote.netUnits > 0) signals.push({ ...input, type: 'stock-shortage', title: `${name}库存不足`,
+          detail: `覆盖 ${regular.coverageDays} 天预计需要 ${quote.demandUnits} ${retailUnit}，可售 ${quote.saleableUnits}，有效在途 ${quote.incomingUnits}，逐日缺口 ${quote.netUnits}。`,
           severity: 'today', verified: true, evidenceRefs: [item.total.eventId, ...incoming.map(row => row.orderId), ...timeline.map(row => row.eventId)] });
       }
     }

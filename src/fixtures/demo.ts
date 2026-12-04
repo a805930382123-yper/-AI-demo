@@ -1,6 +1,7 @@
 import type { BusinessState } from '../domain/businessState';
 import { dayMs } from '../domain/dates.ts';
 import { refreshIssues } from '../domain/diagnosis.ts';
+import { refreshRecommendations } from '../domain/recommendations.ts';
 import { sampleLocations } from './locations.ts';
 import type {
   DataQuality, FactSource, HistoricalPurchase, InventoryFact, InventoryScope, LedgerItem,
@@ -151,6 +152,7 @@ export function initialBusinessState(): BusinessState {
         observedAt: baselineTime - (i + 1) * dayMs,
       })),
       receipts: [], sessions: [], issues: [], recommendations: [], tasks: [], carts: [], memories: [], evaluations: [],
+      weather: 'normal', purchasePauses: [], externalPurchases: [], salesEstimates: [],
     };
   });
 
@@ -175,11 +177,14 @@ export function initialBusinessState(): BusinessState {
     { resourceId: 'RES-002', name: '水饮节日保供', skuIds: ['SKU-001', 'SKU-002'], status: 'available', conditions: '节日专项配送', start: '2026-09-28', end: '2026-10-07' },
     { resourceId: 'RES-003', name: '社区店无糖茶试卖', skuIds: ['SKU-006'], status: 'available', conditions: '初次试卖 1 箱', packPriceCents: 6000, trialDays: 7, initialPacks: 1, sellThroughTarget: 0.7 },
     { resourceId: 'RES-004', name: '饮料库存优化活动', skuIds: ['SKU-004'], status: 'available', conditions: '核对实盘库存与毛利后安排促销及陈列', expansion: 'P2' },
-    { resourceId: 'RES-005', name: '无糖乌龙茶试卖', skuIds: ['SKU-009'], status: 'available', conditions: '基础试卖 2 箱', packPriceCents: 6000, initialPacks: 2 },
+    { resourceId: 'RES-005', name: '无糖乌龙茶试卖', skuIds: ['SKU-009'], status: 'available', conditions: '基础试卖 2 箱', packPriceCents: 6000, initialPacks: 2, requiresSkuDemand: true },
   ];
 
-  return {
+  const state: BusinessState = {
     clock: { now: baselineTime, pendingEvents: [], processedEventIds: [], scenarioId: 'baseline', seedVersion: fixtureVersion },
     stores: ledgers.map(ledger => refreshIssues(ledger, products, baselineTime)), products, peerSamples, resources, plans: [], events: [],
+    seasonalForecasts: [{ forecastId: 'FORECAST-001', storeId: 'STORE-001', skuId: 'SKU-001',
+      days: Array.from({ length: 7 }, (_, i) => ({ date: '2026-10-0' + (i + 1), normal: 36, hot: 42, rain: 30 })) }],
   };
+  return { ...state, stores: state.stores.map(ledger => refreshRecommendations(ledger, state)) };
 }
