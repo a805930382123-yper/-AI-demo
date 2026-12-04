@@ -120,6 +120,13 @@ export interface OrderLine {
   cancelledUnits: number;
 }
 
+export interface OrderReceipt {
+  id: string;
+  receivedAt: string;
+  lines: { skuId: SkuId; units: number }[];
+  eventId: string;
+}
+
 export interface Order {
   id: string;
   storeId: StoreId;
@@ -129,6 +136,9 @@ export interface Order {
   expectedAt: string;
   confirmedAt: string;
   lines: OrderLine[];
+  dispatchedAt?: string;
+  receipts?: OrderReceipt[];
+  shortageReason?: string;
 }
 
 export type InventoryScope = 'focus' | 'area' | 'full';
@@ -230,6 +240,12 @@ export interface Task {
   owner: Actor;
   skuId?: SkuId;
   units?: number;
+  fromLocationId?: LocationId;
+  locationId?: LocationId;
+  orderId?: string;
+  cartId?: string;
+  planId?: string;
+  completedAt?: string;
   createdAt: string;
   dueAt: string;
   dependencies: string[];
@@ -332,7 +348,7 @@ export interface ScheduledEvent {
   storeId: StoreId;
   dueAt: string;
   payload: Record<string, unknown>;
-  condition?: { orderId?: string; taskId?: string };
+  condition?: { orderId?: string; taskId?: string; taskStatus?: Task['status'] };
 }
 
 export type Weather = 'normal' | 'heat' | 'rain';

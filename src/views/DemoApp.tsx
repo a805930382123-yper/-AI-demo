@@ -9,10 +9,11 @@ import type { BusinessCommand, CommandResult } from '../services/businessService
 import { selectOperatorFacts, selectStoreFacts } from '../selectors/business';
 import { DecisionShortcuts, DecisionView, type DecisionTarget } from './DecisionView';
 import { DiagnosisView, Priorities } from './DiagnosisView';
+import { EventTimeline } from './EventTimeline';
 import { InventoryView, type InventoryTarget } from './InventoryView';
 import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
 import { SpacesView } from './SpacesView';
-import { Alert, Badge, Empty, RowButton } from './shared';
+import { Alert, Badge, Empty, RowButton, newCommandId } from './shared';
 import './demo.css';
 
 type View = 'mobile' | 'engine' | 'admin';
@@ -137,6 +138,11 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     const result = run({ type: 'advance_clock', id: `clock:${targetTime}`, targetTime });
     setNotice(result.ok ? null : { message: result.error, error: true });
   };
+  const armHoliday = () => {
+    if (!store) return;
+    const result = run({ type: 'arm_scenario', id: newCommandId('scenario'), storeId: store.id, scenarioId: 's05' });
+    setNotice(result.ok ? { message: '国庆履约演示已安排。推进模拟时钟查看收货与销量回流。' } : { message: result.error, error: true });
+  };
   const changeView = (next: View) => {
     setView(next);
     navigate('overview');
@@ -179,10 +185,11 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? ''}`} state={state} facts={facts} mobile={isMobile}
       initialIssueId={issueId} onCount={skuId => openInventory({ skuId })}
       onRecommendation={recommendation => openDecision({ recommendationId: recommendation.id, type: recommendation.type })} />
-    : page === 'decisions' ? view === 'admin' && !facts.store.authorization.operationDetail
-      ? <Empty>本店未授权查看经营建议明细。</Empty>
-      : <DecisionView key={`${view}:${facts.store.id}:${decisionTarget?.recommendationId ?? decisionTarget?.type ?? decisionTarget?.tab ?? ''}`}
-        state={state} facts={facts} target={decisionTarget} run={isMobile ? run : undefined} onCount={skuId => openInventory({ skuId })} />
+    : page === 'decisions' ? view === 'admin' && !(facts.store.authorization.operationDetail || facts.store.authorization.purchasing)
+      ? <Empty>本店未授权查看经营建议及履约。</Empty>
+      : <DecisionView key={`${view}:${facts.store.id}:${decisionTarget?.recommendationId ?? decisionTarget?.type ?? decisionTarget?.taskId ?? decisionTarget?.orderId ?? decisionTarget?.tab ?? ''}`}
+        state={state} facts={facts} target={decisionTarget} run={isMobile ? run : undefined} onCount={skuId => openInventory({ skuId })}
+        showRecommendations={view !== 'admin' || facts.store.authorization.operationDetail} showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} />
     : page === 'profile' ? <Profile facts={facts} view={view} />
     : <div className="demo-stack">
       {isMobile && <section className="demo-card demo-hero">
@@ -191,7 +198,13 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
       </section>}
       {isMobile && <DecisionShortcuts state={state} facts={facts} onOpen={openDecision} />}
       {isMobile && <Priorities state={state} facts={facts} openIssue={openIssue} onCount={issue => openInventory({ skuId: issue.skuId })} />}
+      {isMobile && facts.data.tasks.some(task => ['pending', 'active', 'waiting'].includes(task.status)) && <section className="demo-card demo-stack">
+        <h2>任务进度</h2>
+        <RowButton title="查看执行任务" detail={`${facts.data.tasks.filter(task => ['pending', 'active', 'waiting'].includes(task.status)).length} 项待执行或跟进`}
+          onClick={() => openDecision({ tab: 'tasks' })} />
+      </section>}
       <CoverageSection facts={facts} allowed={view !== 'admin' || facts.store.authorization.operationSummary} />
+      {!isMobile && <EventTimeline state={state} facts={facts} operator={view === 'admin'} />}
       <section className="demo-card demo-stack">
         <h2>{isMobile ? '经营工具' : '门店档案入口'}</h2>
         <RowButton title={view === 'admin' ? '查看门店资产' : '查看货盘档案'} detail="商品、库存和在途" onClick={() => navigate('ledger')} />
@@ -235,6 +248,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
               <option value="normal">常态</option><option value="heat">高温</option><option value="rain">降雨</option>
             </select>
           </div>
+          {store?.id === 'STORE-001' && <button type="button" className="demo-button compact" onClick={armHoliday}>安排国庆履约演示</button>}
           <button type="button" className="demo-button plain compact" onClick={() => resetDialog.current?.showModal()}><RotateCcw size={14} />重置演示</button>
         </div>
       </div>

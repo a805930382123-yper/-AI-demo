@@ -146,7 +146,10 @@ describe('统一命令与持久化', () => {
     expect(first.ok).toBe(true);
     expect(state.clock.now).toBe(BASELINE_TIME);
     expect(formatClock(first.state.clock.now)).toBe('2026-09-29 09:00');
-    expect(first.state.events).toEqual([expect.objectContaining({ type: 'clock_advanced', correlationId: 'd1' })]);
+    expect(first.state.events.map(event => event.type)).toEqual(['receipt_recorded', 'receipt_recorded', 'clock_advanced']);
+    expect(first.state.events.at(-1)).toMatchObject({ type: 'clock_advanced', correlationId: 'd1' });
+    expect(first.state.stores[A].ledger[milk]?.total.quantity).toBe(42);
+    expect(first.state.stores[B].orders[0].lines[0].receivedUnits).toBe(30);
     const second = executeCommand(first.state, command);
     expect(second).toMatchObject({ ok: true, duplicate: true, events: [] });
     expect(second.state).toBe(first.state);

@@ -3,13 +3,16 @@ import { ArrowLeft, Calculator, CalendarDays, ClipboardList, PackageOpen, Shoppi
 import type { BusinessState, Product, PurchaseCart, Recommendation } from '../domain/types';
 import { ProductSpecifications } from '../ProductSpecifications';
 import { Quantity } from '../Quantity';
+import { EvaluationView } from './EvaluationView';
+import { FulfillmentView } from './FulfillmentView';
 import type { Run } from './InventoryView';
 import type { StoreFacts } from './LedgerView';
 import { EstimateInput, ExternalPurchaseView } from './PurchaseInputs';
+import { TasksView } from './TasksView';
 import { Alert, Badge, Empty, RowButton, formatCents, formatDate, formatQuantity, newCommandId } from './shared';
 
-export type DecisionTab = 'recommendations' | 'carts' | 'external';
-export type DecisionTarget = { type?: Recommendation['type']; recommendationId?: string; tab?: DecisionTab };
+export type DecisionTab = 'recommendations' | 'carts' | 'external' | 'tasks' | 'orders' | 'review';
+export type DecisionTarget = { type?: Recommendation['type']; recommendationId?: string; tab?: DecisionTab; taskId?: string; orderId?: string };
 type Category = Recommendation['type'] | 'all';
 type Notify = { text: string; error?: boolean };
 
@@ -150,7 +153,8 @@ function DecisionDetails({ state, facts, recommendation, run, onBack, onOpen, on
   const replacement = recommendation.status === 'superseded' ? facts.data.recommendations.find(item =>
     item.skuId === recommendation.skuId && item.type === recommendation.type && item.status === 'pending') : undefined;
   const relatedCarts = facts.data.carts.filter(item => item.recommendationIds.includes(recommendation.id));
-  const followUps = facts.data.tasks.filter(task => task.type === 'follow_up' && task.recommendationIds.includes(recommendation.id));
+  const linkedTasks = facts.data.tasks.filter(task => task.recommendationIds.includes(recommendation.id));
+  const followUps = linkedTasks.filter(task => task.type === 'follow_up');
   return <div className="demo-stack">
     <div><button type="button" className="demo-button plain compact" onClick={onBack}><ArrowLeft size={16} /> 返回建议列表</button></div>
     <section className="demo-card demo-stack" aria-label="建议详情">
@@ -209,6 +213,8 @@ function DecisionDetails({ state, facts, recommendation, run, onBack, onOpen, on
         <h3>到期复核 · {formatDate(task.dueAt)}</h3>
         <span className="demo-data-id">{task.id}</span>
       </div>)}
+      {linkedTasks.length > 0 && <div><button type="button" className="demo-button compact"
+        onClick={() => onOpen({ tab: 'tasks', taskId: linkedTasks[0].id })}>查看关联任务</button></div>}
     </section>
     {pending && run && !payload.estimateOnly && <section className="demo-card demo-stack">
       <h2>店主确认</h2>
@@ -220,7 +226,8 @@ function DecisionDetails({ state, facts, recommendation, run, onBack, onOpen, on
         onChange={event => setAllowPauseException(event.currentTarget.checked)} /> 仅本次采购例外，保留暂停及复核</label>}
       <div className="demo-actions">
         {recommendation.type === 'verify'
-          ? <button type="button" className="demo-button primary" onClick={() => onCount(product.id)}>去核验库存</button>
+          ? <><button type="button" className="demo-button primary" onClick={accept}>建立核验任务</button>
+            <button type="button" className="demo-button compact" onClick={() => onCount(product.id)}>去核验库存</button></>
           : (!buying || purchasing) && <button type="button" className="demo-button primary" disabled={payload.pauseExceptionRequired && !allowPauseException}
             onClick={accept}>{purchasing ? '采纳并加入采购草稿' : '采纳建议'}</button>}
       </div>
@@ -243,12 +250,15 @@ function DecisionDetails({ state, facts, recommendation, run, onBack, onOpen, on
   </div>;
 }
 
-function CartCard({ cart, state, run }: { cart: PurchaseCart; state: BusinessState; run?: Run }) {
+function CartCard({ cart, state, run, onOpen }: { cart: PurchaseCart; state: BusinessState; run?: Run; onOpen: (target: DecisionTarget) => void }) {
   const [notice, setNotice] = useState<Notify>();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [allowedExceptions, setAllowedExceptions] = useState<Product['id'][]>([]);
+  const [orderPreview, setOrderPreview] = useState(false);
+  const [expectedAt, setExpectedAt] = useState('');
   const editable = cart.status === 'editing';
   const canCancel = editable || cart.status === 'confirmed';
+  const linkedOrder = state.stores[cart.storeId]?.orders.find(order => order.cartId === cart.id);
   const setQuantity = (skuId: Product['id'], packs: number) => {
     if (!run) return;
     const result = run({ type: 'set_cart_quantity', id: newCommandId('cart-quantity'), storeId: cart.storeId, cartId: cart.id, version: cart.version, skuId, packs,
@@ -266,6 +276,18 @@ function CartCard({ cart, state, run }: { cart: PurchaseCart; state: BusinessSta
     const result = run({ type: 'cancel_cart', id: newCommandId('cart-cancel'), storeId: cart.storeId, cartId: cart.id, version: cart.version });
     setNotice(result.ok ? { text: '已取消采购草稿，相关采购需求已重新计算。' } : { error: true, text: result.error });
     if (result.ok) setConfirmCancel(false);
+  };
+  const order = () => {
+    if (!run) return;
+    const result = run({ type: 'confirm_order', id: newCommandId('order-confirm'), storeId: cart.storeId, cartId: cart.id, version: cart.version,
+      ...(expectedAt && { expectedAt: `${expectedAt}+08:00` }),
+    });
+    setNotice(result.ok ? { text: '模拟下单已确认，未收数量已计入在途。' } : { error: true, text: result.error });
+    if (result.ok) {
+      setOrderPreview(false);
+      const created = result.state.stores[cart.storeId].orders.find(item => item.cartId === cart.id);
+      if (created) onOpen({ tab: 'orders', orderId: created.id });
+    }
   };
   return <article className="demo-card demo-stack" aria-label="采购草稿详情">
     <div className="demo-heading"><h2>采购草稿</h2><Badge tone={cart.status === 'review' ? 'warning' : 'neutral'}>{cartStatus[cart.status]}</Badge></div>
@@ -306,6 +328,18 @@ function CartCard({ cart, state, run }: { cart: PurchaseCart; state: BusinessSta
     {cart.alerts?.map(alert => <Alert key={alert}>{alert}</Alert>)}
     {cart.status === 'confirmed' && <p>下单确认后计入在途。</p>}
     {notice && <Alert error={notice.error}>{notice.text}</Alert>}
+    {linkedOrder && <div><button type="button" className="demo-button compact" onClick={() => onOpen({ tab: 'orders', orderId: linkedOrder.id })}>查看关联订单</button></div>}
+    {run && cart.status === 'confirmed' && (orderPreview ? <div className="demo-stack demo-disclosure" aria-label="模拟订单预览">
+      <h3>确认模拟下单</h3>
+      <p>订单确认金额 {formatCents(cart.quoteCents)}。确认后开始跟踪配送和收货。</p>
+      <label className="demo-field">预计到货（北京时间，可选）
+        <input type="datetime-local" className="demo-input" value={expectedAt} onChange={event => setExpectedAt(event.currentTarget.value)} />
+      </label>
+      <div className="demo-actions">
+        <button type="button" className="demo-button primary" onClick={order}>确认模拟下单</button>
+        <button type="button" className="demo-button compact" onClick={() => setOrderPreview(false)}>保留已确认草稿</button>
+      </div>
+    </div> : <div><button type="button" className="demo-button primary" onClick={() => setOrderPreview(true)}>模拟平台下单</button></div>)}
     {run && canCancel && (confirmCancel ? <div className="demo-stack">
       <p>取消后，当前草稿的采购承诺将被释放。</p>
       <div className="demo-actions">
@@ -319,12 +353,15 @@ function CartCard({ cart, state, run }: { cart: PurchaseCart; state: BusinessSta
   </article>;
 }
 
-export function DecisionView({ state, facts, target, run, onCount }: {
+export function DecisionView({ state, facts, target, run, onCount, showRecommendations = true, showPurchasing = true }: {
   state: BusinessState; facts: StoreFacts; target?: DecisionTarget; run?: Run; onCount: (skuId: Product['id']) => void;
+  showRecommendations?: boolean; showPurchasing?: boolean;
 }) {
-  const [tab, setTab] = useState<DecisionTab>(target?.tab ?? 'recommendations');
+  const [tab, setTab] = useState<DecisionTab>(target?.tab ?? (showRecommendations ? 'recommendations' : 'orders'));
   const [category, setCategory] = useState<Category>(target?.type ?? 'all');
   const [selectedId, setSelectedId] = useState(target?.recommendationId);
+  const [orderId, setOrderId] = useState(target?.orderId);
+  const [taskId, setTaskId] = useState(target?.taskId);
   const [history, setHistory] = useState(false);
   const recommendations = facts.data.recommendations;
   const recommendation = recommendations.find(item => item.id === selectedId);
@@ -333,16 +370,28 @@ export function DecisionView({ state, facts, target, run, onCount }: {
     setTab(next.tab ?? 'recommendations');
     setCategory(next.type ?? 'all');
     setSelectedId(next.recommendationId);
+    setOrderId(next.orderId);
+    setTaskId(next.taskId);
   };
 
   return <div className="demo-stack">
-    <div className="demo-tabs" role="group" aria-label="经营决策导航">
-      <button type="button" className="demo-tab" aria-pressed={tab === 'recommendations'} onClick={() => navigate({})}><ClipboardList size={16} /> 经营建议</button>
-      <button type="button" className="demo-tab" aria-pressed={tab === 'carts'} onClick={() => navigate({ tab: 'carts' })}><PackageOpen size={16} /> 采购草稿</button>
+    <div className="demo-tabs demo-decision-tabs" role="group" aria-label="经营决策导航">
+      {showRecommendations && <>
+        <button type="button" className="demo-tab" aria-pressed={tab === 'recommendations'} onClick={() => navigate({})}><ClipboardList size={16} /> 经营建议</button>
+        <button type="button" className="demo-tab" aria-pressed={tab === 'tasks'} onClick={() => navigate({ tab: 'tasks' })}><ClipboardList size={16} /> 执行任务</button>
+        <button type="button" className="demo-tab" aria-pressed={tab === 'review'} onClick={() => navigate({ tab: 'review' })}><TrendingUp size={16} /> 经营复盘</button>
+      </>}
+      {showPurchasing && <>
+        <button type="button" className="demo-tab" aria-pressed={tab === 'carts'} onClick={() => navigate({ tab: 'carts' })}><PackageOpen size={16} /> 采购草稿</button>
+        <button type="button" className="demo-tab" aria-pressed={tab === 'orders'} onClick={() => navigate({ tab: 'orders' })}><Truck size={16} /> 采购履约</button>
+      </>}
       {run && <button type="button" className="demo-tab" aria-pressed={tab === 'external'} onClick={() => navigate({ tab: 'external' })}><Truck size={16} /> 外部采购</button>}
     </div>
-    {tab === 'external' && run ? <ExternalPurchaseView state={state} facts={facts} run={run} /> : tab === 'carts' ? (facts.data.carts.length > 0
-      ? [...facts.data.carts].reverse().map(cart => <CartCard key={cart.id} cart={cart} state={state} run={run} />)
+    {tab === 'orders' ? <FulfillmentView key={orderId ?? ''} state={state} facts={facts} initialOrderId={orderId} run={run} />
+      : tab === 'tasks' ? <TasksView key={taskId ?? ''} state={state} facts={facts} initialTaskId={taskId} run={run} onOpen={navigate} onCount={onCount} />
+      : tab === 'review' ? <EvaluationView facts={facts} />
+      : tab === 'external' && run ? <ExternalPurchaseView state={state} facts={facts} run={run} /> : tab === 'carts' ? (facts.data.carts.length > 0
+      ? [...facts.data.carts].reverse().map(cart => <CartCard key={cart.id} cart={cart} state={state} run={run} onOpen={navigate} />)
       : <section className="demo-card demo-stack"><h2>采购草稿</h2><Empty>采纳相关经营建议后，可以在这里确认采购清单。</Empty></section>)
       : recommendation ? <DecisionDetails key={recommendation.id} state={state} facts={facts} recommendation={recommendation} run={run}
         onBack={() => setSelectedId(undefined)} onOpen={navigate} onCount={onCount} />

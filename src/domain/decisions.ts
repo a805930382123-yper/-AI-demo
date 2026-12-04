@@ -1,6 +1,7 @@
 import { coordinatePurchase, dailyWindow, seasonalWindows } from './decisionEngine';
 import { recommendationWindows } from './recommendations';
 import { addReceivedStock, usableFact } from './storeLedger';
+import { createRecommendationTask, reconcileCartTasks } from './tasks';
 import { addDays, parseTime } from './time';
 import type { BusinessState, DemandWindow, Order, PurchaseCart, Recommendation, SkuId, StoreData, StoreId, Task } from './types';
 
@@ -121,7 +122,11 @@ function acceptRecommendation(
       pauses: [...(data.pauses ?? []), { id: `PAUSE-${rec.id}`, skuId: rec.skuId, recommendationId: rec.id, from: at, until: dueAt }],
       tasks: [...data.tasks, task] }, eventType: 'purchase_paused', payload: { ...payload, dueAt }, refs: [rec.id, task.id] };
   }
-  if (!isPurchase) return { data: next, eventType: 'recommendation_accepted', payload, refs: [rec.id] };
+  if (!isPurchase) {
+    const task = createRecommendationTask(accepted, at);
+    return { data: { ...updateRecommendation(next, { ...accepted, status: 'task' }), tasks: [...data.tasks, task] },
+      eventType: 'recommendation_accepted', payload: { ...payload, taskId: task.id }, refs: [rec.id, task.id] };
+  }
   const current = data.carts.find(cart => cart.status === 'editing');
   const cart: PurchaseCart = current ? { ...current, version: current.version + 1 } : {
     id: `CART-${command.id}`, storeId: data.store.id, status: 'editing', version: 1,
@@ -134,8 +139,11 @@ function acceptRecommendation(
     ...(command.packs !== undefined && command.packs !== rec.payload.packs && { overrides: { ...cart.overrides, [rec.skuId]: command.packs } }),
   });
   if ('error' in cartDraft) return cartDraft;
-  return { data: updateCart(next, cartDraft), eventType: 'recommendation_accepted',
-    payload: { ...payload, cartId: cartDraft.id, cartVersion: cartDraft.version }, refs: [rec.id, cartDraft.id] };
+  const withCart = updateCart(next, cartDraft);
+  const tasks = reconcileCartTasks(withCart, cartDraft, at);
+  const taskId = `TASK-${cartDraft.id}-${rec.skuId}`;
+  return { data: { ...withCart, tasks }, eventType: 'recommendation_accepted',
+    payload: { ...payload, cartId: cartDraft.id, cartVersion: cartDraft.version, taskId }, refs: [rec.id, cartDraft.id, taskId] };
 }
 
 function changeCart(
@@ -157,7 +165,9 @@ function changeCart(
     return { error: '事实、需求或约束已变化。请编辑箱数，或重新核对并明确保留原量。' };
   }
   const next: PurchaseCart = commandSetsQuantity ? draft : { ...draft, status: 'confirmed', confirmedAt: state.clock.now };
-  return { data: updateCart(data, next), eventType: commandSetsQuantity ? 'cart_quantity_set' : 'cart_confirmed', refs: [cart.id],
+  const changed = updateCart(data, next);
+  const tasks = reconcileCartTasks(changed, next, state.clock.now);
+  return { data: { ...changed, tasks }, eventType: commandSetsQuantity ? 'cart_quantity_set' : 'cart_confirmed', refs: [cart.id],
     payload: { cartId: cart.id, version: next.version, quoteCents: next.quoteCents,
       ...(commandSetsQuantity && { skuId: command.skuId, packs: command.packs, pauseException: command.allowPauseException }) } };
 }
@@ -190,7 +200,8 @@ export function applyDecisionCommand(state: BusinessState, command: DecisionComm
           return { error: '已交接的采购请从订单履约处理。' };
         }
         const next = updateCart(data, { ...cart, status: 'cancelled', version: cart.version + 1 });
-        return { data: { ...next, recommendations: next.recommendations.map(rec => cart.recommendationIds.includes(rec.id) && rec.status === 'accepted' ?
+        return { data: { ...next, tasks: next.tasks.map(task => task.cartId === cart.id && ['pending', 'active', 'waiting'].includes(task.status)
+          ? { ...task, status: 'cancelled' } : task), recommendations: next.recommendations.map(rec => cart.recommendationIds.includes(rec.id) && rec.status === 'accepted' ?
           { ...rec, status: 'superseded' } : rec) }, eventType: 'cart_cancelled', payload: { cartId: cart.id }, refs: [cart.id] };
       }
       if (cart.status !== 'editing') return { error: '草稿已确认，请重新打开当前版本。' };

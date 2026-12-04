@@ -118,9 +118,7 @@ export function diagnoseSkuFacts(state: BusinessState, storeId: StoreId, skuId: 
     ? Math.ceil(forecastDays.reduce((sum, records) => sum + sales.units(records), 0) / forecastDays.length)
     : null;
 
-  const ledgerSellable = currentSellable(stock);
-  const sellable = ledgerSellable === null ? null : ledgerSellable -
-    batches.overdue.filter(batch => batch.status === 'sellable').reduce((sum, batch) => sum + batch.quantity, 0);
+  const sellable = currentSellable(stock, today);
   const stockDays = sellable === null || sales.total === null || sellable <= 0
     ? null : sales.total === 0 ? Infinity : sellable * DAYS_IN_WINDOW / sales.total;
 

@@ -45,6 +45,7 @@ test('S01 无盘点即可补货，调整量、草稿与暂停单独记录', asyn
   await expect(product).toContainText('有效总库存18瓶');
   await expect(product).toContainText('已确认在途0瓶');
   await flow.button('任务').click();
+  await flow.button('经营建议').click();
   await flow.category('pause');
   await flow.suggestion('冰糖雪梨饮料 · 暂停进货').click();
   await expect(flow.details).toContainText('建议周期14 天');
@@ -52,7 +53,7 @@ test('S01 无盘点即可补货，调整量、草稿与暂停单独记录', asyn
   await expect(flow.details).toContainText('到期复核 · 2026-10-12');
 
   await flow.button('任务').click();
-  await flow.button('返回建议列表').click();
+  await flow.button('经营建议').click();
   await flow.category('expiry');
   await flow.suggestion('芒果布丁 · 批次效期').click();
   await expect(flow.details).toContainText('涉及数量6杯');
@@ -218,6 +219,7 @@ test('暂停期间的采购例外需明确确认，保留原复核', async ({ pa
   const flow = decisionFlow(page);
   await page.goto('/');
   await flow.button('任务').click();
+  await flow.button('经营建议').click();
   await flow.category('pause');
   await flow.suggestion('冰糖雪梨饮料 · 暂停进货').click();
   await flow.button('采纳建议').click();
