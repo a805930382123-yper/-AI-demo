@@ -220,7 +220,7 @@ export interface Recommendation {
   type: RecommendationType;
   payload: {
     units?: number; packs?: number; amountCents?: number; days?: number; window?: DemandWindow; windows?: DemandWindow[]; locationId?: LocationId;
-    resourceId?: string; p2?: true; warnings?: string[]; estimateOnly?: true; pauseExceptionRequired?: true; fromLocationId?: LocationId;
+    resourceId?: string; pricePerPackCents?: number; p2?: true; warnings?: string[]; estimateOnly?: true; pauseExceptionRequired?: true; fromLocationId?: LocationId;
   };
   rationale: string[];
   dataVersion: number;
@@ -311,6 +311,17 @@ export interface PlanResponse {
   taskId?: string;
 }
 
+export interface PlatformPlanTerms {
+  skuId?: SkuId;
+  boxPriceCents?: number;
+  promoPriceCents?: number;
+  requiredBudgetCents?: number;
+  requiredSpaceUnits?: number;
+  targetPercent?: number;
+  participationNotes?: string;
+  feedbackMetric?: string;
+}
+
 export interface PlatformPlan {
   id: string;
   resourceId: string;
@@ -323,6 +334,7 @@ export interface PlatformPlan {
   targetStoreIds: StoreId[];
   createdAt: string;
   eligibleStoreIds?: StoreId[];
+  terms?: PlatformPlanTerms;
   publishedAt?: string;
   responses: Partial<Record<StoreId, PlanResponse>>;
 }
@@ -406,6 +418,7 @@ export interface StoreData {
   pauses?: PauseConstraint[];
   salesEstimates?: Partial<Record<SkuId, SalesEstimate>>;
   externalPurchases?: ExternalPurchaseReport[];
+  operatorFollowUps?: { id: string; note: string; at: string }[];
 }
 
 export interface BusinessState {

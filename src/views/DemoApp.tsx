@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import {
-  Archive, Boxes, BrainCircuit, Building2, ChartNoAxesCombined, ClipboardList, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
+  Archive, Boxes, BrainCircuit, Building2, ChartNoAxesCombined, ClipboardList, Clock3, Download, House, MessageCircle, Monitor, RotateCcw, Smartphone, Store, UserRound,
   type LucideIcon,
 } from 'lucide-react';
-import type { BusinessState, Issue, SkuId, StoreId } from '../domain/types';
+import type { BusinessState, Issue, LocationId, SkuId, StoreId } from '../domain/types';
 import { selectStorePlans } from '../domain/platform';
-import { addDays, formatClock } from '../domain/time';
+import { addDays, businessDate, formatClock } from '../domain/time';
 import type { BusinessCommand, CommandResult } from '../services/businessService';
+import { demoCheckpoints, type CheckpointId } from '../services/checkpoints';
 import { operatorStoreLabel, selectOperatorFacts, selectStoreFacts } from '../selectors/business';
 import { DecisionShortcuts, DecisionView, type DecisionTarget } from './DecisionView';
 import { DiagnosisView, Priorities } from './DiagnosisView';
@@ -15,14 +16,19 @@ import { EventTimeline } from './EventTimeline';
 import { InventoryView, type InventoryTarget } from './InventoryView';
 import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
 import { MemoryView } from './MemoryView';
+import { OperatingConstraints } from './OperatingConstraints';
+import { OperatorDirectory, OperatorOverview } from './OperatorDirectory';
 import { PlatformView, ResourceEvidence } from './PlatformView';
+import { QuestionsView } from './QuestionsView';
+import { SimulationConsole } from './SimulationConsole';
 import { SpacesView } from './SpacesView';
 import { Alert, Badge, Empty, RowButton, newCommandId } from './shared';
 import './demo.css';
 
 type View = 'mobile' | 'engine' | 'admin';
-type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces' | 'decisions' | 'memory' | 'evaluation' | 'resources' | 'execution';
+type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces' | 'decisions' | 'memory' | 'evaluation' | 'resources' | 'execution' | 'questions';
 type PageLink = { id: Page; label: string; icon: LucideIcon };
+type EnvironmentChange = { type: 'reset' } | { type: 'checkpoint'; id: CheckpointId } | { type: 'restore'; raw: string; name: string };
 
 const views = [
   { id: 'mobile', label: '门店手机端', icon: Smartphone },
@@ -58,6 +64,8 @@ interface Props {
   state: BusinessState;
   run: (command: BusinessCommand) => CommandResult;
   onReset: () => string | undefined;
+  onLoadCheckpoint: (id: CheckpointId) => string | undefined;
+  onRestore: (raw: string) => string | undefined;
   legacyPresent: boolean;
   storageError?: string;
 }
@@ -103,6 +111,7 @@ function Profile({ facts, view, run, onMemory }: { facts: StoreFacts; view: View
       </dl>
     </section>}
     {view === 'mobile' && <section className="demo-card"><RowButton title="门店记忆" detail="店主确认的经营约束与顾客需求" onClick={onMemory} /></section>}
+    {view === 'mobile' && <OperatingConstraints key={store.id} facts={facts} run={run} />}
     <section className="demo-card demo-stack">
       <div className="demo-heading"><h2>彩华查看授权</h2><Badge tone="neutral">模拟</Badge></div>
       <dl className="demo-data-list">
@@ -125,28 +134,34 @@ function exportSnapshot(state: BusinessState) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function DemoApp({ state, run, onReset, legacyPresent, storageError }: Props) {
+export default function DemoApp({ state, run, onReset, onLoadCheckpoint, onRestore, legacyPresent, storageError }: Props) {
   const stores = Object.values(state.stores).map(row => row.store);
   const [selectedStore, setSelectedStore] = useState<StoreId | undefined>(stores[0]?.id);
   const [view, setView] = useState<View>('mobile');
   const [page, setPage] = useState<Page>('overview');
   const [inventoryTarget, setInventoryTarget] = useState<InventoryTarget>();
   const [issueId, setIssueId] = useState<string>();
+  const [diagnosisLocation, setDiagnosisLocation] = useState<LocationId>();
   const [productId, setProductId] = useState<SkuId>();
   const [decisionTarget, setDecisionTarget] = useState<DecisionTarget>();
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
+  const [environmentChange, setEnvironmentChange] = useState<EnvironmentChange>({ type: 'reset' });
+  const [environmentError, setEnvironmentError] = useState<string>();
+  const [environmentVersion, setEnvironmentVersion] = useState(0);
   const resetDialog = useRef<HTMLDialogElement>(null);
   const store = stores.find(row => row.id === selectedStore) ?? stores[0];
   const facts = store ? view === 'admin' ? selectOperatorFacts(state, store.id) : selectStoreFacts(state, store.id) : null;
   const isMobile = view === 'mobile';
   const viewInfo = views.find(item => item.id === view)!;
   const ViewIcon = viewInfo.icon;
-  const selectedPage = page === 'inventory' || page === 'spaces' || (isMobile && page === 'diagnosis') ? 'ledger' : isMobile && page === 'memory' ? 'profile' : page;
+  const selectedPage = page === 'inventory' || page === 'spaces' || (isMobile && page === 'diagnosis') ? 'ledger'
+    : page === 'questions' ? 'overview' : isMobile && page === 'memory' ? 'profile' : page;
   const pageTitle = menu[view].find(item => item.id === page)?.label ?? (page === 'spaces' ? '空间档案' : menu[view][0].label);
 
   const navigate = (next: Page) => {
     setInventoryTarget(undefined);
     setIssueId(undefined);
+    setDiagnosisLocation(undefined);
     setProductId(undefined);
     setDecisionTarget(undefined);
     setPage(next);
@@ -156,6 +171,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     setPage('inventory');
   };
   const openIssue = (issue: Issue) => {
+    setDiagnosisLocation(undefined);
     setIssueId(issue.id);
     setPage('diagnosis');
   };
@@ -187,17 +203,50 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     setSelectedStore(next);
     setInventoryTarget(undefined);
     setIssueId(undefined);
+    setDiagnosisLocation(undefined);
     setProductId(undefined);
     setDecisionTarget(undefined);
     setNotice(null);
   };
-  const reset = () => {
+  const askAction = (action: 'daily' | 'diagnosis' | 'ledger' | 'tasks', locationId?: LocationId) => {
+    if (action === 'daily') openDecision({ type: 'replenish' });
+    else if (action === 'tasks') openDecision({ tab: 'tasks' });
+    else {
+      navigate(action);
+      if (action === 'diagnosis') setDiagnosisLocation(locationId);
+    }
+  };
+  const showEnvironmentChange = (next: EnvironmentChange) => {
+    setEnvironmentChange(next);
+    setEnvironmentError(undefined);
+    resetDialog.current?.showModal();
+  };
+  const importSnapshot = async (file: File) => {
+    try {
+      showEnvironmentChange({ type: 'restore', raw: await file.text(), name: file.name });
+    } catch {
+      setNotice({ message: '无法读取此快照文件。', error: true });
+    }
+  };
+  const selectedCheckpoint = environmentChange.type === 'checkpoint' ? demoCheckpoints.find(item => item.id === environmentChange.id) : undefined;
+  const commitEnvironment = () => {
+    const error = environmentChange.type === 'reset' ? onReset()
+      : environmentChange.type === 'checkpoint' ? onLoadCheckpoint(environmentChange.id)
+      : onRestore(environmentChange.raw);
+    if (error) {
+      setEnvironmentError(error);
+      return;
+    }
     resetDialog.current?.close();
-    const error = onReset();
-    if (error) return;
-    setSelectedStore(stores[0]?.id);
-    changeView('mobile');
-    setNotice({ message: '已恢复新版演示初始数据。' });
+    setEnvironmentVersion(value => value + 1);
+    setSelectedStore(selectedCheckpoint?.storeId ?? stores[0]?.id);
+    changeView(selectedCheckpoint?.view ?? 'mobile');
+    if (selectedCheckpoint?.id === 'b-verification') openInventory();
+    if (selectedCheckpoint?.id === 'a-procurement') openDecision({ type: 'seasonal' });
+    if (selectedCheckpoint?.id === 'platform-trial') navigate('execution');
+    if (selectedCheckpoint?.id === 'trial-review') openDecision({ tab: 'review' });
+    setNotice({ message: environmentChange.type === 'reset' ? '已恢复新版演示初始数据。'
+      : selectedCheckpoint ? `已加载检查点 · ${selectedCheckpoint.label}` : '已恢复此快照。' });
   };
 
   const navigation = <nav className={isMobile ? 'demo-phone-nav' : ''} aria-label={isMobile ? '门店导航' : '工作台导航'}>
@@ -207,8 +256,10 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     ? <PlatformView key={page} state={state} entry={page === 'resources' ? 'resource' : 'execution'} run={run} />
     : !facts ? (view === 'admin' && page === 'decisions'
     ? <PlatformView key="demand" state={state} entry="demand" run={run} />
+    : view === 'admin' && page === 'ledger' ? <OperatorDirectory state={state} selectedId={store?.id} onSelect={changeStore} run={run} />
     : <Empty>{view === 'admin' ? '该门店未开放资产查看授权。' : '没有可用的门店档案。'}</Empty>)
     : page === 'ledger' ? <div className="demo-stack">
+      {view === 'admin' && <OperatorDirectory state={state} selectedId={store?.id} onSelect={changeStore} run={run} />}
       {view !== 'admin' && <div className="demo-actions">
         {isMobile && <button type="button" className="demo-button compact" onClick={() => openInventory()}>智能盘点</button>}
         <button type="button" className="demo-button compact" onClick={() => navigate('spaces')}>空间档案</button>
@@ -216,13 +267,14 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
       </div>}
       <LedgerView key={`${view}:${store?.id}:${productId ?? ''}`} facts={facts} mobile={isMobile} initialSkuId={productId}
       onCount={isMobile ? skuId => openInventory({ skuId }) : undefined}
+      today={businessDate(state.clock.now)} run={isMobile ? run : undefined}
       showOperation={view !== 'admin' || facts.store.authorization.operationDetail}
       showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} /></div>
     : page === 'spaces' ? <SpacesView key={facts.store.id} facts={facts} onProduct={openProduct}
       onCount={isMobile ? locationId => openInventory({ locationId }) : undefined} />
     : page === 'inventory' ? <InventoryView state={state} facts={facts} run={run} initialTarget={inventoryTarget} />
-    : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? ''}`} state={state} facts={facts} mobile={isMobile}
-      initialIssueId={issueId} onCount={skuId => openInventory({ skuId })}
+    : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? diagnosisLocation ?? ''}`} state={state} facts={facts} mobile={isMobile}
+      initialIssueId={issueId} initialLocationId={diagnosisLocation} onCount={skuId => openInventory({ skuId })}
       onRecommendation={recommendation => openDecision({ recommendationId: recommendation.id, type: recommendation.type })} />
     : page === 'decisions' ? <div className="demo-stack">
       {view === 'admin' && <PlatformView key="demand" state={state} entry="demand" run={run} />}
@@ -234,9 +286,14 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
     : page === 'profile' ? <Profile facts={facts} view={view} run={run} onMemory={() => navigate('memory')} />
     : page === 'memory' ? <MemoryView key={facts.store.id} state={state} facts={facts} run={isMobile ? run : undefined} onOpen={openDecision} />
     : page === 'evaluation' ? <EvaluationView facts={facts} state={state} />
+    : page === 'questions' ? <div className="demo-stack">
+      <div><button type="button" className="demo-button plain compact" onClick={() => navigate('overview')}>返回今日经营</button></div>
+      <QuestionsView state={state} storeId={facts.store.id} run={run} onRead={askAction} onExternal={() => openDecision({ tab: 'external' })} />
+    </div>
     : <div className="demo-stack">
+      {view === 'admin' && <OperatorOverview state={state} onLedger={() => navigate('ledger')} onPlans={() => navigate('execution')} onOpportunities={() => navigate('decisions')} />}
       {isMobile && <section className="demo-card demo-hero">
-        <h1>今日经营</h1>
+        <div className="demo-heading"><h1>今日经营</h1><button type="button" className="demo-button compact" onClick={() => navigate('questions')}><MessageCircle size={15} />经营问答</button></div>
         <p>{facts.store.region} · {facts.store.format}</p>
       </section>}
       {isMobile && <DecisionShortcuts state={state} facts={facts} onOpen={openDecision} />}
@@ -296,7 +353,9 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
             </select>
           </div>
           {store?.id === 'STORE-001' && <button type="button" className="demo-button compact" onClick={armHoliday}>安排国庆履约演示</button>}
-          <button type="button" className="demo-button plain compact" onClick={() => resetDialog.current?.showModal()}><RotateCcw size={14} />重置演示</button>
+          <button type="button" className="demo-button plain compact" onClick={() => showEnvironmentChange({ type: 'reset' })}><RotateCcw size={14} />重置演示</button>
+          <SimulationConsole key={environmentVersion} state={state} run={run} storeId={store?.id} allowSnapshots={view !== 'admin'} onExport={() => exportSnapshot(state)}
+            onImport={file => { void importSnapshot(file); }} onCheckpoint={id => showEnvironmentChange({ type: 'checkpoint', id })} />
         </div>
       </div>
     </header>
@@ -307,7 +366,7 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
         <header className="demo-phone-header">
           <div><p>我的门店</p><strong>{store?.name}</strong></div><Badge tone="neutral">{store?.id}</Badge>
         </header>
-        <div key={`${store?.id}:${page}`} className="demo-phone-body">{content}</div>
+        <div key={`${environmentVersion}:${store?.id}:${page}`} className="demo-phone-body">{content}</div>
         {navigation}
       </section>
     </main> : <div className="demo-desktop">
@@ -320,16 +379,19 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
           <div><h1>{pageTitle}</h1><p>{facts ? facts.store.name : '资产未授权'}</p></div>
           {facts && <Badge tone="neutral"><Building2 size={13} />{facts.store.id}</Badge>}
         </header>
-        {content}
+        <div key={`${environmentVersion}:${view}:${page}`}>{content}</div>
       </main>
     </div>}
     <dialog ref={resetDialog} className="demo-modal" aria-labelledby="reset-heading">
-      <h2 id="reset-heading">重置新版演示？</h2>
-      <p>此操作会用初始数据替换当前演示。你可以先导出当前快照。</p>
+      <h2 id="reset-heading">{environmentChange.type === 'reset' ? '重置新版演示？' : environmentChange.type === 'checkpoint' ? '加载故事线检查点？' : '恢复本地快照？'}</h2>
+      {selectedCheckpoint && <p><strong>{selectedCheckpoint.label}</strong> · {selectedCheckpoint.description}</p>}
+      {environmentChange.type === 'restore' && <p>{environmentChange.name}</p>}
+      <p>确认后会替换当前演示。{view !== 'admin' && '你可以先导出当前快照。'}</p>
+      {environmentError && <Alert error>{environmentError}</Alert>}
       <div className="demo-actions">
         <button type="button" className="demo-button" onClick={() => resetDialog.current?.close()} autoFocus>取消</button>
-        <button type="button" className="demo-button" onClick={() => exportSnapshot(state)}><Download size={15} />导出快照</button>
-        <button type="button" className="demo-button danger" onClick={reset}>确认重置</button>
+        {view !== 'admin' && <button type="button" className="demo-button" onClick={() => exportSnapshot(state)}><Download size={15} />导出快照</button>}
+        <button type="button" className="demo-button danger" onClick={commitEnvironment}>{environmentChange.type === 'reset' ? '确认重置' : environmentChange.type === 'checkpoint' ? '确认加载检查点' : '确认恢复快照'}</button>
       </div>
     </dialog>
   </div>;

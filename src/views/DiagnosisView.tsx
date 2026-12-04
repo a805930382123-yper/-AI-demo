@@ -6,7 +6,7 @@ import { recommendationNames } from './DecisionView';
 import { CoverageSection, type StoreFacts } from './LedgerView';
 import { Badge, Empty, RowButton } from './shared';
 
-const headings: Record<Issue['type'], string> = {
+export const issueTypeLabels: Record<Issue['type'], string> = {
   stock_discrepancy: '账实差异需核验',
   empty_shelf: '货架缺货',
   stock_shortage: '库存可能不足',
@@ -26,7 +26,7 @@ const urgency: Record<Issue['severity'], string> = { urgent: '优先处理', tod
 const scopes: Record<InventoryScope, string> = { focus: '重点诊断', area: '区域诊断', full: '全店诊断' };
 
 export function issueHeading(state: BusinessState, issue: Issue): string {
-  return issue.skuId ? `${state.products[issue.skuId]?.name ?? issue.skuId} · ${headings[issue.type]}` : headings[issue.type];
+  return issue.skuId ? `${state.products[issue.skuId]?.name ?? issue.skuId} · ${issueTypeLabels[issue.type]}` : issueTypeLabels[issue.type];
 }
 
 export function Priorities({ state, facts, openIssue, onCount }: {
@@ -46,12 +46,12 @@ export function Priorities({ state, facts, openIssue, onCount }: {
   </section>;
 }
 
-export function DiagnosisView({ state, facts, mobile, initialIssueId, onCount, onRecommendation }: {
-  state: BusinessState; facts: StoreFacts; mobile: boolean; initialIssueId?: string; onCount: (skuId: SkuId) => void;
+export function DiagnosisView({ state, facts, mobile, initialIssueId, initialLocationId, onCount, onRecommendation }: {
+  state: BusinessState; facts: StoreFacts; mobile: boolean; initialIssueId?: string; initialLocationId?: LocationId; onCount: (skuId: SkuId) => void;
   onRecommendation: (recommendation: Recommendation) => void;
 }) {
-  const [scope, setScope] = useState<InventoryScope>('focus');
-  const [locationId, setLocationId] = useState<LocationId | undefined>(facts.data.locations[0]?.id);
+  const [scope, setScope] = useState<InventoryScope>(initialLocationId ? 'area' : 'focus');
+  const [locationId, setLocationId] = useState<LocationId | undefined>(initialLocationId ?? facts.data.locations[0]?.id);
   const [selection, setSelection] = useState<string | undefined>(initialIssueId);
   const issues = selectDiagnosis(state, facts.store.id, scope, scope === 'area' ? locationId : undefined);
   const selected = selection ? facts.data.issues.find(issue => issue.id === selection) ?? issues.find(issue => issue.id === selection) : undefined;

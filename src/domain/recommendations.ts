@@ -27,7 +27,7 @@ function purchaseProposal(
   };
 }
 
-export function calculateTrialQuote(state: BusinessState, storeId: StoreId, skuId: SkuId) {
+export function calculateTrialQuote(state: BusinessState, storeId: StoreId, skuId: SkuId, pricePerPackCents?: number) {
   const data = state.stores[storeId];
   const product = state.products[skuId];
   const resource = state.resources.find(item => item.type === 'trial' && item.skuIds.includes(skuId));
@@ -39,7 +39,7 @@ export function calculateTrialQuote(state: BusinessState, storeId: StoreId, skuI
   const budget = data.store.constraints.trialBudgetBySku?.[skuId] ?? data.store.constraints.trialBudgetCents;
   const capacity = data.store.constraints.trialCapacityBySku?.[skuId] ?? data.store.constraints.trialCapacity;
   if (budget === null || capacity === null) return null;
-  const costPerPackCents = resource.costPerPackCents ?? product.costPerPackCents;
+  const costPerPackCents = pricePerPackCents ?? resource.costPerPackCents ?? product.costPerPackCents;
   const basePacks = Math.ceil(median / product.packSize);
   const memory = data.memories.filter(entry => entry.status === 'active' && entry.scope === 'first_trial' && entry.key === 'max_packs' &&
     typeof entry.value === 'number' && entry.value > 0 && (!entry.expiresAt || Date.parse(entry.expiresAt) > Date.parse(state.clock.now)));

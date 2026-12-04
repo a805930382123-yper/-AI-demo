@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:share": "npm run build && node scripts/build-share.mjs",
     "preview": "vite preview",
     "test": "vitest run --exclude 'tests/e2e/**'",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:share": "node tests/share-html.mjs"
   },
   "dependencies": {
     "lucide-react": "0.577.0",

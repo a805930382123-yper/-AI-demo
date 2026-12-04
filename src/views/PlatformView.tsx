@@ -3,7 +3,7 @@ import { ArrowLeft, Boxes, ChartNoAxesCombined, Megaphone, Store } from 'lucide-
 import { matchResource, selectOperatorPlan, selectOperatorPlans, selectPlanFunnel } from '../domain/platform';
 import { addDays, businessDate } from '../domain/time';
 import { selectTrialAssessment } from '../domain/trial';
-import type { BusinessState, PlatformPlan, PlatformResource, StoreId } from '../domain/types';
+import type { BusinessState, PlatformPlan, PlatformResource, SkuId, StoreId } from '../domain/types';
 import { operatorStoreLabel } from '../selectors/business';
 import { TrialAssessmentCard } from './EvaluationView';
 import type { Run } from './InventoryView';
@@ -23,15 +23,31 @@ const responseLabels = {
 const sourceLabels = { demand: '需求驱动', resource: '资源驱动' };
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 const displayedAmount = (amount: number | null) => amount === null ? '—' : formatCents(amount);
+type PlanTerms = NonNullable<PlatformPlan['terms']>;
 
-function ResourceFacts({ state, resource }: { state: BusinessState; resource: PlatformResource }) {
+const termsFields = [
+  { name: 'boxPriceCents', label: '试卖箱报价（元）', monetary: true },
+  { name: 'promoPriceCents', label: '促销活动价（元）', monetary: true },
+  { name: 'requiredBudgetCents', label: '活动预算要求（元）', monetary: true },
+  { name: 'requiredSpaceUnits', label: '活动空间要求（件）', monetary: false },
+  { name: 'targetPercent', label: '售罄率目标（%）', monetary: false },
+] as const;
+
+function ResourceFacts({ state, resource, terms }: { state: BusinessState; resource: PlatformResource; terms?: PlanTerms }) {
+  const boxes = terms?.boxPriceCents ?? resource.costPerPackCents;
+  const target = terms?.targetPercent ?? resource.salesTargetPercent;
   return <dl className="demo-data-list">
-    <div><dt>关联商品</dt><dd>{resource.skuIds.map(id => state.products[id].name).join('、')}</dd></div>
-    {resource.costPerPackCents !== undefined && <div><dt>资源价格</dt><dd>{formatCents(resource.costPerPackCents)} / 箱</dd></div>}
+    <div><dt>关联商品</dt><dd>{(terms?.skuId ? [terms.skuId] : resource.skuIds).map(id => state.products[id].name).join('、')}</dd></div>
+    {boxes !== undefined && <div><dt>资源价格</dt><dd>{formatCents(boxes)} / 箱</dd></div>}
+    {terms?.promoPriceCents !== undefined && <div><dt>促销活动价</dt><dd>{formatCents(terms.promoPriceCents)}</dd></div>}
+    {terms?.requiredBudgetCents !== undefined && <div><dt>活动预算要求</dt><dd>{formatCents(terms.requiredBudgetCents)}</dd></div>}
+    {terms?.requiredSpaceUnits !== undefined && <div><dt>活动空间要求</dt><dd>{terms.requiredSpaceUnits} 件</dd></div>}
     {resource.trialDays !== undefined && <div><dt>试卖周期</dt><dd>{resource.trialDays} 天</dd></div>}
     {resource.firstTrialPacks !== undefined && <div><dt>首次试卖参考</dt><dd>{resource.firstTrialPacks} 箱</dd></div>}
-    {resource.salesTargetPercent !== undefined && <div><dt>售罄率目标</dt><dd>{resource.salesTargetPercent}%</dd></div>}
+    {target !== undefined && <div><dt>售罄率目标</dt><dd>{target}%</dd></div>}
     {resource.conditions?.map(condition => <div key={condition}><dt>参与条件</dt><dd>{condition}</dd></div>)}
+    {terms?.participationNotes && <div><dt>补充参与条件</dt><dd>{terms.participationNotes}</dd></div>}
+    {terms?.feedbackMetric && <div><dt>复盘反馈指标</dt><dd>{terms.feedbackMetric}</dd></div>}
   </dl>;
 }
 
@@ -65,13 +81,37 @@ function PlanComposer({ state, resource, entry, plan, run, onBack, onSaved }: {
   const [start, setStart] = useState(plan?.startsOn ?? (resource.startsOn && resource.startsOn > nextDay ? resource.startsOn : nextDay));
   const [end, setEnd] = useState(plan?.endsOn ?? resource.endsOn ?? businessDate(addDays(state.clock.now, resource.trialDays ?? 7)));
   const [notice, setNotice] = useState<ActionNotice>();
-  const matches = matchResource(state, resource.id);
+  const [sku, setSku] = useState<SkuId | ''>(plan?.terms?.skuId ?? '');
+  const [participationNotes, setParticipationNotes] = useState(plan?.terms?.participationNotes ?? '');
+  const [feedbackMetric, setFeedbackMetric] = useState(plan?.terms?.feedbackMetric ?? '');
+  const shownFields = termsFields.filter(field => field.name === 'promoPriceCents' ? resource.type === 'promotion' : resource.type === 'trial');
+  const [termInput, setTermInput] = useState(() => Object.fromEntries(shownFields.map(field => {
+    const value = plan?.terms?.[field.name];
+    return [field.name, value === undefined ? '' : String(field.monetary ? value / 100 : value)];
+  })));
+  const numericTerms: PlanTerms = {};
+  const invalidTerms = shownFields.some(field => {
+    const value = termInput[field.name]?.trim();
+    if (!value) return false;
+    if (!(field.monetary ? /^\d+(?:\.\d{1,2})?$/u : /^\d+$/u).test(value)) return true;
+    const amount = Math.round(Number(value) * (field.monetary ? 100 : 1));
+    if (!Number.isSafeInteger(amount) || field.name === 'targetPercent' && amount > 100) return true;
+    numericTerms[field.name] = amount;
+    return false;
+  });
+  const terms: PlanTerms = {
+    ...numericTerms, ...(sku && { skuId: sku }), ...(participationNotes.trim() && { participationNotes: participationNotes.trim() }),
+    ...(feedbackMetric.trim() && { feedbackMetric: feedbackMetric.trim() }),
+  };
+  const matches = matchResource(state, resource.id, terms);
   const [selected, setSelected] = useState<StoreId[]>(plan?.targetStoreIds ?? matches.filter(row => row.status === 'eligible').map(row => row.storeId));
+  const eligibleSelected = selected.filter(id => matches.some(match => match.storeId === id && match.status === 'eligible'));
   const save = () => {
     const planId = plan?.id ?? newCommandId('plan');
     const result = run({
       type: 'draft_plan', id: newCommandId('draft-plan'), planId, resourceId: resource.id, name: name.trim(),
-      startsOn: start, endsOn: end, launchSource: entry, targetStoreIds: selected, revision: plan?.revision,
+      startsOn: start, endsOn: end, launchSource: entry, targetStoreIds: eligibleSelected, revision: plan?.revision,
+      ...(Object.keys(terms).length > 0 && { terms }),
     });
     if (!result.ok) {
       setNotice({ text: result.error, error: true });
@@ -85,15 +125,35 @@ function PlanComposer({ state, resource, entry, plan, run, onBack, onSaved }: {
     <div><button type="button" className="demo-button plain compact" onClick={onBack}><ArrowLeft size={15} /> 返回{entry === 'demand' ? '经营机会' : '资源池'}</button></div>
     <div className="demo-heading"><h2>计划匹配预览</h2><Badge tone="neutral">{sourceLabels[entry]}</Badge></div>
     {resource.p2 && <Badge tone="warning">P2 扩展</Badge>}
-    <ResourceFacts state={state} resource={resource} />
+    <ResourceFacts state={state} resource={resource} terms={terms} />
     <div className="demo-form-grid">
       <label className="demo-field">计划名称<input className="demo-input" value={name} onChange={event => setName(event.currentTarget.value)} /></label>
       <label className="demo-field">计划开始<input type="date" className="demo-input" value={start} onChange={event => setStart(event.currentTarget.value)} /></label>
       <label className="demo-field">计划结束<input type="date" className="demo-input" value={end} onChange={event => setEnd(event.currentTarget.value)} /></label>
     </div>
-    <PlanMatches matches={matches} selected={selected} change={(id, checked) => setSelected(current => checked ? [...current, id] : current.filter(store => store !== id))} />
+    <details className="demo-disclosure">
+      <summary>配置活动条件</summary>
+      <div className="demo-form-grid">
+        <label className="demo-field">计划商品
+          <select className="demo-select" value={sku} onChange={event => setSku(event.currentTarget.value as SkuId | '')}>
+            <option value="">使用资源商品范围</option>{resource.skuIds.map(id => <option value={id} key={id}>{state.products[id].name}</option>)}
+          </select>
+        </label>
+        {shownFields.map(field => <label className="demo-field" key={field.name}>{field.label}
+          <input className="demo-input" inputMode={field.monetary ? 'decimal' : 'numeric'} value={termInput[field.name] ?? ''}
+            placeholder="沿用资源条件" onChange={event => {
+              const value = event.currentTarget.value;
+              setTermInput(current => ({ ...current, [field.name]: value }));
+            }} />
+        </label>)}
+        <label className="demo-field">补充参与条件<input className="demo-input" value={participationNotes} onChange={event => setParticipationNotes(event.currentTarget.value)} /></label>
+        <label className="demo-field">复盘反馈指标<input className="demo-input" value={feedbackMetric} onChange={event => setFeedbackMetric(event.currentTarget.value)} /></label>
+      </div>
+      {invalidTerms && <Alert error>请核对价格、预算、数量和售罄率目标。</Alert>}
+    </details>
+    <PlanMatches matches={matches} selected={eligibleSelected} change={(id, checked) => setSelected(current => checked ? [...current, id] : current.filter(store => store !== id))} />
     {notice && <Alert error={notice.error}>{notice.text}</Alert>}
-    <div><button type="button" className="demo-button primary" disabled={!selected.length || !name.trim() || !start || !end} onClick={save}>保存计划草稿</button></div>
+    <div><button type="button" className="demo-button primary" disabled={!eligibleSelected.length || !name.trim() || !start || !end || invalidTerms} onClick={save}>保存计划草稿</button></div>
   </section>;
 }
 
@@ -125,7 +185,7 @@ function PlanDetail({ state, plan, run, onBack, onEdit }: {
         <Badge tone="neutral">{planStatus[plan.status]}</Badge>
       </div>
       <p>{sourceLabels[plan.launchSource]} · {plan.startsOn} 至 {plan.endsOn}</p>
-      {resource && <ResourceFacts state={state} resource={resource} />}
+      {resource && <ResourceFacts state={state} resource={resource} terms={plan.terms} />}
       <div className="demo-stack">
         <h3>目标门店</h3>
         {targets.length === 0 ? <Empty>暂无门店。</Empty> : <dl className="demo-data-list">

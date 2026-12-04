@@ -2,7 +2,8 @@ import { ArrowLeft, Boxes, ClipboardCheck, MapPin, PackageCheck } from 'lucide-r
 import { useState } from 'react';
 import type { FactSource, InventoryFact, Quality, SkuId, StoreAssortment } from '../domain/types';
 import type { selectStoreFacts } from '../selectors/business';
-import { Badge, Empty, RowButton, Stat, formatCents, formatDate, formatQuantity } from './shared';
+import type { Run } from './InventoryView';
+import { Alert, Badge, Empty, RowButton, Stat, formatCents, formatDate, formatQuantity, newCommandId } from './shared';
 
 export type StoreFacts = NonNullable<ReturnType<typeof selectStoreFacts>>;
 type LedgerRow = StoreFacts['rows'][number];
@@ -65,11 +66,20 @@ export function CoverageSection({ facts, allowed = true }: { facts: StoreFacts; 
   </section>;
 }
 
-function Detail({ row, showOperation, showPurchasing, onBack, onCount }: {
+function Detail({ row, showOperation, showPurchasing, onBack, onCount, run, today }: {
   row: LedgerRow; showOperation: boolean; showPurchasing: boolean; onBack: () => void; onCount?: (id: SkuId) => void;
+  run?: (action: 'isolate_expired_batch' | 'remove_expired_batch', batchId: string) => ReturnType<Run>; today?: string;
 }) {
   const { product } = row;
   const unit = product.retailUnit;
+  const [pendingRemoval, setPendingRemoval] = useState<string>();
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const applyBatch = (action: 'isolate_expired_batch' | 'remove_expired_batch', batchId: string) => {
+    const result = run?.(action, batchId);
+    if (!result) return;
+    setNotice(result.ok ? { text: action === 'isolate_expired_batch' ? '已隔离该批次，货盘可售量已更新。' : '已登记下架及损耗。' } : { text: result.error, error: true });
+    if (result.ok) setPendingRemoval(undefined);
+  };
   return <section className="demo-stack" aria-label="商品档案">
     <div><button type="button" className="demo-button plain compact" onClick={onBack}><ArrowLeft size={15} /> 返回商品列表</button></div>
     <article className="demo-card demo-stack">
@@ -107,21 +117,35 @@ function Detail({ row, showOperation, showPurchasing, onBack, onCount }: {
       </article>
       <article className="demo-card demo-stack">
         <h3>批次与效期</h3>
-        {row.batches.length === 0 ? <Empty>暂无批次记录</Empty> : <dl className="demo-data-list">
-          {row.batches.map(batch => <div key={batch.id}><dt>{batch.expiresOn} 到期</dt><dd>{formatQuantity(batch.quantity, unit)} · {{ sellable: '可售', isolated: '已隔离', expired: '已过期' }[batch.status]}</dd></div>)}
-        </dl>}
+        {notice && <Alert error={notice.error}>{notice.text}</Alert>}
+        {row.batches.length === 0 ? <Empty>暂无批次记录</Empty> : <ul className="demo-row-list demo-plain-list">
+          {row.batches.map(batch => {
+            const overdue = batch.status === 'expired' || Boolean(today && batch.expiresOn < today);
+            const status = batch.status === 'isolated' ? '已隔离' : overdue ? '已过期' : '可售';
+            return <li key={batch.id} className="demo-stack">
+              <div className="demo-heading"><strong>{batch.expiresOn} 到期</strong><span>{formatQuantity(batch.quantity, unit)} · {status}</span></div>
+              {run && overdue && batch.status !== 'isolated' && <div><button type="button" className="demo-button compact"
+                onClick={() => applyBatch('isolate_expired_batch', batch.id)}>隔离过期批次</button></div>}
+              {run && overdue && batch.status === 'isolated' && (pendingRemoval === batch.id ? <div className="demo-actions">
+                <button type="button" className="demo-button compact danger" onClick={() => applyBatch('remove_expired_batch', batch.id)}>确认过期下架</button>
+                <button type="button" className="demo-button compact" onClick={() => setPendingRemoval(undefined)}>返回批次详情</button>
+              </div> : <div><button type="button" className="demo-button compact" onClick={() => setPendingRemoval(batch.id)}>登记下架损耗</button></div>)}
+            </li>;
+          })}
+        </ul>}
       </article>
     </>}
   </section>;
 }
 
-export function LedgerView({ facts, mobile = false, showOperation = true, showPurchasing = true, initialSkuId, onCount }: {
+export function LedgerView({ facts, mobile = false, showOperation = true, showPurchasing = true, initialSkuId, onCount, run, today }: {
   facts: StoreFacts; mobile?: boolean; showOperation?: boolean; showPurchasing?: boolean;
-  initialSkuId?: SkuId; onCount?: (id: SkuId) => void;
+  initialSkuId?: SkuId; onCount?: (id: SkuId) => void; run?: Run; today?: string;
 }) {
   const [selection, setSelection] = useState<SkuId | null>(initialSkuId ?? null);
   const selected = facts.rows.find(row => row.product.id === selection);
-  if (selected) return <Detail row={selected} showOperation={showOperation} showPurchasing={showPurchasing} onBack={() => setSelection(null)} onCount={onCount} />;
+  if (selected) return <Detail key={selected.product.id} row={selected} showOperation={showOperation} showPurchasing={showPurchasing} onBack={() => setSelection(null)}
+    onCount={onCount} today={today} run={run ? (type, batchId) => run({ type, id: newCommandId('expiry'), storeId: facts.store.id, skuId: selected.product.id, batchId }) : undefined} />;
 
   return <section className="demo-card demo-stack" aria-labelledby="ledger-title">
     <div className="demo-heading"><h2 id="ledger-title"><Boxes size={17} /> 货盘档案</h2><Badge tone="neutral">{facts.rows.length} 款商品</Badge></div>

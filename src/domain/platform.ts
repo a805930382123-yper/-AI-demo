@@ -3,14 +3,14 @@ import { diagnoseSkuFacts, peerEvidence } from './diagnosis';
 import { calculateTrialQuote } from './recommendations';
 import { addDays, businessDate } from './time';
 import { acceptPlatformTrial } from './trial';
-import type { Actor, BusinessState, PlanResponse, PlatformPlan, PlatformResource, SkuId, StoreData, StoreId, Task } from './types';
+import type { Actor, BusinessState, PlanResponse, PlatformPlan, PlatformPlanTerms, PlatformResource, SkuId, StoreData, StoreId, Task } from './types';
 
 type PlanCommand = { id: string; planId: string; revision: number };
 type StorePlanCommand = PlanCommand & { storeId: StoreId };
 
 export type PlatformCommand =
   | { type: 'draft_plan'; id: string; resourceId: string; planId: string; name: string; startsOn: string; endsOn: string;
-      launchSource: 'demand' | 'resource'; revision?: number; targetStoreIds?: StoreId[] }
+      launchSource: 'demand' | 'resource'; revision?: number; targetStoreIds?: StoreId[]; terms?: PlatformPlanTerms }
   | (PlanCommand & { type: 'publish_plan'; targetStoreIds: StoreId[] })
   | (StorePlanCommand & { type: 'view_plan' })
   | (StorePlanCommand & { type: 'respond_plan'; choice: 'accept' | 'decline' | 'defer'; reason?: string })
@@ -69,7 +69,7 @@ function baseMatch(data: StoreData): ResourceMatch {
   return { storeId: data.store.id, storeName: data.store.name, status: 'verify', evidence: [], evidenceRefs: [], reasons: [] };
 }
 
-function matchTrial(state: BusinessState, data: StoreData, resource: PlatformResource): ResourceMatch {
+function matchTrial(state: BusinessState, data: StoreData, resource: PlatformResource, terms?: PlatformPlanTerms): ResourceMatch {
   const match = baseMatch(data);
   const skuId = resource.skuIds[0];
   const product = state.products[skuId];
@@ -101,10 +101,12 @@ function matchTrial(state: BusinessState, data: StoreData, resource: PlatformRes
     (cart.status === 'confirmed' || data.orders.some(order => order.cartId === cart.id && order.status !== 'cancelled')));
   if (commitment) return { ...match, status: 'ineligible', reasons: ['该商品已有确认采购承诺。'] };
 
-  const cost = resource.costPerPackCents ?? product.costPerPackCents;
+  const cost = terms?.boxPriceCents ?? resource.costPerPackCents ?? product.costPerPackCents;
+  const minimumBudget = Math.max(cost, terms?.requiredBudgetCents ?? 0);
+  const minimumSpace = Math.max(product.packSize, terms?.requiredSpaceUnits ?? 0);
   const exclusions = [
-    ...(budget !== null && budget < cost ? ['新品预算不足一箱。'] : []),
-    ...(capacity !== null && capacity < product.packSize ? ['已核实空间不足一箱。'] : []),
+    ...(budget !== null && budget < minimumBudget ? ['新品预算低于本计划要求。'] : []),
+    ...(capacity !== null && capacity < minimumSpace ? ['已核实空间低于本计划要求。'] : []),
     ...(median === 0 ? ['可比样本暂无该商品的近期销量。'] : []),
   ];
   const missing = [
@@ -117,7 +119,7 @@ function matchTrial(state: BusinessState, data: StoreData, resource: PlatformRes
   if (exclusions.length) return { ...match, status: 'ineligible', reasons: [...exclusions, ...missing] };
   if (median === null || budget === null || capacity === null || missing.length) return { ...match, reasons: missing };
 
-  const quote = calculateTrialQuote(state, data.store.id, skuId);
+  const quote = calculateTrialQuote(state, data.store.id, skuId, terms?.boxPriceCents);
   if (!quote || quote.packs < 1) return { ...match, reasons: ['请先核对首次试卖的规格或可用条件。'] };
   const { basePacks, costPerPackCents, memoryRefs } = quote;
   const packs = Math.min(resource.firstTrialPacks ?? 1, quote.packs);
@@ -127,13 +129,13 @@ function matchTrial(state: BusinessState, data: StoreData, resource: PlatformRes
   };
 }
 
-function matchStore(state: BusinessState, data: StoreData, resource: PlatformResource): ResourceMatch {
+function matchStore(state: BusinessState, data: StoreData, resource: PlatformResource, terms?: PlatformPlanTerms): ResourceMatch {
   const match = baseMatch(data);
   const today = businessDate(state.clock.now);
   if (resource.startsOn && resource.startsOn > today || resource.endsOn && resource.endsOn < today) {
     return { ...match, status: 'ineligible', reasons: ['平台资源当前未处于有效期。'] };
   }
-  if (resource.type === 'trial') return matchTrial(state, data, resource);
+  if (resource.type === 'trial') return matchTrial(state, data, resource, terms);
   if (!data.store.assortmentComplete) return { ...match, reasons: ['请先核实本店经营商品范围。'] };
   const skus = resource.skuIds.filter(id => data.assortment.some(row => row.skuId === id && running(row.status)));
   if (!skus.length) return { ...match, status: 'ineligible', reasons: ['本店没有该资源覆盖的在售商品。'] };
@@ -160,7 +162,7 @@ function matchStore(state: BusinessState, data: StoreData, resource: PlatformRes
     : { ...match, status: 'ineligible', reasons: ['活动商品无可售库存或毛利空间不足。'] };
 }
 
-export function matchResource(state: BusinessState, resourceId: string): ResourceMatch[] {
+export function matchResource(state: BusinessState, resourceId: string, terms?: PlatformPlanTerms): ResourceMatch[] {
   const resource = state.resources.find(entry => entry.id === resourceId);
   if (!resource) return [];
   return Object.values(state.stores).flatMap(data => {
@@ -171,7 +173,7 @@ export function matchResource(state: BusinessState, resourceId: string): Resourc
     if (!access.operationSummary) {
       return [{ ...base, storeName, reasons: ['经营汇总未授权，需求、在售、预算和空间待核验。'] }];
     }
-    const match = matchStore(state, data, resource);
+    const match = matchStore(state, data, withPlanProduct(resource, terms), terms);
     if (access.operationDetail) return [{ ...match, storeName,
       evidence: access.purchasing ? match.evidence : match.evidence.filter(item => item.label !== '新品单次预算') }];
     return [{
@@ -179,6 +181,21 @@ export function matchResource(state: BusinessState, resourceId: string): Resourc
       reasons: match.status === 'eligible' ? [] : ['经营明细未授权，请由店主核对适配条件。'],
     }];
   });
+}
+
+function withPlanProduct(resource: PlatformResource, terms?: PlatformPlanTerms): PlatformResource {
+  return terms?.skuId && resource.skuIds.includes(terms.skuId) ? { ...resource, skuIds: [terms.skuId] } : resource;
+}
+
+function validTerms(resource: PlatformResource, terms?: PlatformPlanTerms): boolean {
+  if (!terms) return true;
+  if (terms.skuId && !resource.skuIds.includes(terms.skuId)) return false;
+  const validQuantity = (value: number | undefined) => value === undefined || Number.isSafeInteger(value) && value >= 0;
+  return (terms.boxPriceCents === undefined || validQuantity(terms.boxPriceCents) && terms.boxPriceCents > 0) &&
+    (terms.promoPriceCents === undefined || validQuantity(terms.promoPriceCents) && terms.promoPriceCents > 0) &&
+    validQuantity(terms.requiredBudgetCents) && validQuantity(terms.requiredSpaceUnits) &&
+    (terms.targetPercent === undefined || validQuantity(terms.targetPercent) && terms.targetPercent <= 100) &&
+    (terms.participationNotes?.length ?? 0) <= 300 && (terms.feedbackMetric?.length ?? 0) <= 100;
 }
 
 function writePlan(state: BusinessState, plan: PlatformPlan): BusinessState {
@@ -214,13 +231,14 @@ function draftPlan(state: BusinessState, command: Extract<PlatformCommand, { typ
   if (resource.type === 'trial' && duration < minimumTrialDays) {
     return { error: `计划至少须覆盖 ${minimumTrialDays} 天完整试卖期。` };
   }
-  const matches = matchResource(state, resource.id);
+  if (!validTerms(resource, command.terms)) return { error: '请选择资源商品并填写有效的计划价格、约束、目标与反馈指标。' };
+  const matches = matchResource(state, resource.id, command.terms);
   const targetStoreIds = unique(command.targetStoreIds ?? matches.filter(match => match.status === 'eligible').map(match => match.storeId));
   if (targetStoreIds.some(storeId => !matches.some(match => match.storeId === storeId))) return { error: '计划含不可选门店。' };
   const plan: PlatformPlan = {
     id: command.planId, resourceId: resource.id, name: command.name.trim(), launchSource: command.launchSource,
     revision: (previous?.revision ?? 0) + 1, status: 'draft', startsOn, endsOn, targetStoreIds,
-    createdAt: previous?.createdAt ?? state.clock.now, responses: {},
+    createdAt: previous?.createdAt ?? state.clock.now, responses: {}, terms: command.terms,
   };
   return reply(state, plan, previous ? 'plan_draft_revised' : 'plan_drafted', 'operator',
     { launchSource: plan.launchSource, startsOn, endsOn, targetStoreIds });
@@ -234,7 +252,7 @@ function publishPlan(state: BusinessState, plan: PlatformPlan, command: Extract<
   const targets = unique(command.targetStoreIds);
   if (plan.publishedAt && sameTargets(plan.targetStoreIds, targets)) return { duplicate: true };
   if (plan.status !== 'draft' || plan.startsOn < businessDate(state.clock.now)) return { error: '计划已处理或开始日期已过，请重新核对。' };
-  const eligibleStoreIds = matchResource(state, plan.resourceId).filter(match => match.status === 'eligible').map(match => match.storeId);
+  const eligibleStoreIds = matchResource(state, plan.resourceId, plan.terms).filter(match => match.status === 'eligible').map(match => match.storeId);
   if (!targets.length || targets.some(id => !eligibleStoreIds.includes(id))) return { error: '请只选择已确认适配的目标门店。' };
   const responses = Object.fromEntries(targets.map(storeId => [storeId, { status: 'unseen' as const }]));
   return reply(state, { ...plan, status: 'published', publishedAt: state.clock.now, targetStoreIds: targets, eligibleStoreIds, responses },
@@ -279,7 +297,7 @@ function respondPlan(state: BusinessState, plan: PlatformPlan, command: Extract<
   if (choice === 'decline') return replyToStore(state, plan, storeId, { ...current, status, reason, declinedAt: at }, 'plan_declined');
   if (choice === 'defer') return replyToStore(state, plan, storeId, { ...current, status, reason, deferredAt: at }, 'plan_deferred');
   const data = state.stores[storeId];
-  const match = matchStore(state, data, resource);
+  const match = matchStore(state, data, withPlanProduct(resource, plan.terms), plan.terms);
   if (match.status !== 'eligible') {
     return { error: '门店经营条件有变化，请核实资源适配后再采纳。' };
   }
@@ -363,7 +381,7 @@ export function selectPlanFunnel(state: BusinessState, planId: string, revision?
   if (!plan) return null;
   const visible = (storeId: StoreId) => state.stores[storeId]?.store.authorization.operationSummary;
   const eligibleIds = plan.eligibleStoreIds ??
-    matchResource(state, plan.resourceId).filter(match => match.status === 'eligible').map(match => match.storeId);
+    matchResource(state, plan.resourceId, plan.terms).filter(match => match.status === 'eligible').map(match => match.storeId);
   const eligible = eligibleIds.filter(visible).length;
   const reachedIds = plan.targetStoreIds.filter(storeId => visible(storeId) && plan.responses[storeId]);
   const rows = reachedIds.flatMap(storeId => {

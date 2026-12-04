@@ -2,6 +2,7 @@ import { parseTime } from '../domain/time';
 import type { BusinessState } from '../domain/types';
 import { createBaseline } from '../fixtures';
 import { refreshAllDecisions } from './businessService';
+import { validateSnapshotGraph } from './snapshotValidation';
 
 export const storageKey = 'yuehe-retail-demo-v2';
 export function initializeBusinessState(): BusinessState {
@@ -39,7 +40,7 @@ function isBusinessState(value: unknown): value is BusinessState {
 export function deserializeState(raw: string): BusinessState | null {
   try {
     const value: unknown = JSON.parse(raw);
-    return isBusinessState(value) ? value : null;
+    return isBusinessState(value) && validateSnapshotGraph(value) ? value : null;
   } catch {
     return null;
   }

@@ -107,8 +107,8 @@ function allowedOperationalPayload(event: BusinessEvent): Record<string, unknown
 export function selectOperatorEvents(state: BusinessState, storeId: StoreId): BusinessEvent[] {
   const access = state.stores[storeId]?.store.authorization;
   if (!access) return [];
-  return state.events.filter(event => event.storeId === storeId &&
-    (purchaseEvent.test(event.type) ? access.purchasing : access.operationDetail)).map(event => {
+  return state.events.filter(event => event.storeId === storeId && (event.type === 'operator_followup_recorded' ? access.assets :
+    purchaseEvent.test(event.type) ? access.purchasing : access.operationDetail)).map(event => {
       if (access.purchasing) return access.operationDetail ? event :
         { ...event, entityRefs: event.entityRefs.filter(ref => !/^(?:REC|TASK|ISSUE)-/u.test(ref)) };
       return { ...event, entityRefs: operatorEvidenceRefs(state, storeId, event.entityRefs), payload: allowedOperationalPayload(event) };
@@ -141,6 +141,7 @@ export function selectOperatorFacts(state: BusinessState, storeId: StoreId): Sto
   const store = access.assets ? data.store : { ...data.store, name: operatorStoreLabel(data.store), region: '—', format: '—',
     areaM2: 0, businessHours: '—', dataSources: [] };
   data.store = store;
+  if (!access.assets) data.operatorFollowUps = [];
   return {
     ...facts, store, data, assetStatus: access.assets ? facts.assetStatus : null,
     coverage: access.operationSummary ? facts.coverage : { known: 0, total: null, estimated: 0 },

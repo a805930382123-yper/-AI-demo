@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
-import type { Item } from './data';
 
 export function Quantity({ item, qty, minimum = 1, maximum = 999, label = item.name + '采购数量', update }: {
-  item: Pick<Item, 'name' | 'unit'>; qty: number; minimum?: number; maximum?: number; label?: string; update: (qty: number) => void;
+  item: { name: string; unit: string }; qty: number; minimum?: number; maximum?: number; label?: string; update: (qty: number) => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   return <div className="quantity" aria-label={item.name + '数量'}>

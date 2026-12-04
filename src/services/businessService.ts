@@ -1,3 +1,4 @@
+import { applyStoreOperation, type StoreOperation } from '../domain/storeOperations';
 import { applyPlatformCommand, type PlatformCommand } from '../domain/platform';
 import { applyLearningCommand, cancelUnfulfilledTrial, type LearningCommand } from '../domain/trial';
 import { applyFulfillmentCommand, type FulfillmentCommand } from '../domain/fulfillment';
@@ -11,7 +12,7 @@ import { currentSellable, recordRetailSale, usableFact } from '../domain/storeLe
 import { businessDate, parseTime } from '../domain/time';
 import type { Actor, BusinessEvent, BusinessState, SkuId, StoreId, Weather } from '../domain/types';
 
-export type BusinessCommand = InventoryCommand | DecisionCommand | FulfillmentCommand | TaskCommand | ScenarioCommand | PlatformCommand | LearningCommand
+export type BusinessCommand = InventoryCommand | DecisionCommand | FulfillmentCommand | TaskCommand | ScenarioCommand | PlatformCommand | LearningCommand | StoreOperation
   | { type: 'set_weather'; id: string; weather: Weather }
   | { type: 'advance_clock'; id: string; targetTime: string }
   | { type: 'record_sale'; id: string; storeId: StoreId; skuId: SkuId; saleId: string; units: number; occurredAt: string };
@@ -63,6 +64,17 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
   if (state.commandIds.includes(command.id)) return duplicate(state);
 
   switch (command.type) {
+    case 'isolate_expired_batch':
+    case 'remove_expired_batch':
+    case 'set_operating_constraints':
+    case 'record_operator_followup': {
+      const result = applyStoreOperation(state, command);
+      if ('error' in result) return fail(state, result.error);
+      const event = businessEvent(state, command, result.eventType, state.clock.now, result.payload, result.refs, command.type === 'record_operator_followup' ? 'operator' : 'owner');
+      const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
+      return success(refreshStoreDecisions(next, command.storeId), event);
+    }
+
     case 'draft_plan':
     case 'publish_plan':
     case 'view_plan':
@@ -177,6 +189,9 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
         return fail(state, '售出量必须为正整数，且不能超过可售库存。');
       }
       const event = businessEvent(state, command, 'sale_recorded', time, { saleId: command.saleId, units: command.units }, [command.skuId]);
+      const trial = data.tasks.find(task => task.skuId === command.skuId && task.type === 'trial' && task.status === 'active' && task.orderId);
+      const quoted = data.orders.find(order => order.id === trial?.orderId)?.lines.find(line => line.skuId === command.skuId);
+      const unitCostCents = quoted ? quoted.costPerPackCents / quoted.packSize : product.costPerPackCents / product.packSize;
       const version = data.ledgerVersion + 1;
       const next = {
         ...state, stores: {
@@ -187,7 +202,7 @@ export function executeCommand(state: BusinessState, command: BusinessCommand, a
             }) },
             sales: [...data.sales, {
               eventId: command.saleId, skuId: command.skuId, date, units: command.units,
-              revenueCents: command.units * product.retailPriceCents, unitCostCents: product.costPerPackCents / product.packSize, source: 'simulation',
+              revenueCents: command.units * product.retailPriceCents, unitCostCents, source: 'simulation',
             }],
           },
         },

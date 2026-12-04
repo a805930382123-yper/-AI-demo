@@ -22,6 +22,8 @@ function StorePlanDetail({ state, facts, plan, run, onBack, onOpen }: {
   const [confirmAccept, setConfirmAccept] = useState(false);
   const resource = state.resources.find(item => item.id === plan.resourceId);
   const provisionalPacks = resource?.firstTrialPacks;
+  const quote = plan.terms?.boxPriceCents ?? resource?.costPerPackCents;
+  const target = plan.terms?.targetPercent ?? resource?.salesTargetPercent;
   const response = plan.response;
   const canRespond = response.status === 'seen' || response.status === 'deferred';
   const cart = facts.data.carts.find(item => item.id === response.cartId);
@@ -48,10 +50,15 @@ function StorePlanDetail({ state, facts, plan, run, onBack, onOpen }: {
       <div className="demo-actions"><Badge tone="warning"><Megaphone size={13} /> 彩华商业推广</Badge>{resource?.p2 && <Badge tone="warning">P2 扩展</Badge>}</div>
       <dl className="demo-data-list">
         <div><dt>计划周期</dt><dd>{plan.startsOn} 至 {plan.endsOn}</dd></div>
-        {resource && <div><dt>试卖商品</dt><dd>{resource.skuIds.map(id => state.products[id].name).join('、')}</dd></div>}
-        {resource?.costPerPackCents !== undefined && <div><dt>采购价格</dt><dd>{formatCents(resource.costPerPackCents)} / 箱</dd></div>}
+        {resource && <div><dt>活动商品</dt><dd>{(plan.terms?.skuId ? [plan.terms.skuId] : resource.skuIds).map(id => state.products[id].name).join('、')}</dd></div>}
+        {quote !== undefined && <div><dt>采购价格</dt><dd>{formatCents(quote)} / 箱</dd></div>}
+        {plan.terms?.promoPriceCents !== undefined && <div><dt>促销活动价</dt><dd>{formatCents(plan.terms.promoPriceCents)}</dd></div>}
+        {plan.terms?.requiredBudgetCents !== undefined && <div><dt>活动预算要求</dt><dd>{formatCents(plan.terms.requiredBudgetCents)}</dd></div>}
+        {plan.terms?.requiredSpaceUnits !== undefined && <div><dt>活动空间要求</dt><dd>{plan.terms.requiredSpaceUnits} 件</dd></div>}
         {provisionalPacks !== undefined && <div><dt>首次试卖参考</dt><dd>{provisionalPacks} 箱</dd></div>}
-        {resource?.salesTargetPercent !== undefined && <div><dt>售罄目标</dt><dd>{resource.salesTargetPercent}%</dd></div>}
+        {target !== undefined && <div><dt>售罄目标</dt><dd>{target}%</dd></div>}
+        {plan.terms?.participationNotes && <div><dt>补充参与条件</dt><dd>{plan.terms.participationNotes}</dd></div>}
+        {plan.terms?.feedbackMetric && <div><dt>复盘反馈指标</dt><dd>{plan.terms.feedbackMetric}</dd></div>}
         {response.reason && <div><dt>店主反馈</dt><dd>{response.reason}</dd></div>}
       </dl>
       {notice && <Alert error={notice.error}>{notice.text}</Alert>}

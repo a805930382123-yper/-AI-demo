@@ -2,8 +2,9 @@ import { ChartNoAxesCombined } from 'lucide-react';
 import { selectTrialAssessment, type TrialAssessment } from '../domain/trial';
 import type { BusinessState, Evaluation, StoreId } from '../domain/types';
 import { operatorEvidenceRefs } from '../selectors/business';
+import { selectDecisionMetrics } from '../selectors/management';
 import type { StoreFacts } from './LedgerView';
-import { Badge, Empty, Stat, formatCents, formatQuantity } from './shared';
+import { Badge, Empty, Stat, formatCents, formatDate, formatQuantity } from './shared';
 
 const metricNames: Record<string, string> = {
   sales_units: '累计销量',
@@ -14,6 +15,11 @@ const metricNames: Record<string, string> = {
 const evaluationStatuses: Record<Evaluation['status'], string> = {
   observing: '观察中', ready: '待复盘', evaluated: '已观测', insufficient: '数据不足', inconclusive: '暂无法判断',
 };
+const changeLabels: Record<string, string> = {
+  weather_set: '模拟天气调整', purchase_budget_set: '采购预算调整', operating_constraints_set: '经营约束调整',
+  purchase_paused: '常规采购暂停', memory_confirmed: '长期记忆生效', memory_corrected: '长期记忆更正', memory_withdrawn: '长期记忆撤回',
+};
+const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 
 export function TrialAssessmentCard({ state, assessment, showPurchase = true, operatorStoreId }: {
   state: BusinessState; assessment: TrialAssessment; showPurchase?: boolean; operatorStoreId?: StoreId;
@@ -46,6 +52,7 @@ export function TrialAssessmentCard({ state, assessment, showPurchase = true, op
 
 export function EvaluationView({ facts, state, showPurchase = true, operator = false }: { facts: StoreFacts; state: BusinessState; showPurchase?: boolean; operator?: boolean }) {
   const groups = new Map<string, Evaluation[]>();
+  const decisions = selectDecisionMetrics(state, facts.store.id, operator);
   for (const item of facts.data.evaluations.filter(row => !row.metric.startsWith('trial_'))) {
     const id = `${item.taskId ?? item.planId ?? ''}:${item.from}:${item.to}`;
     const group = groups.get(id) ?? [];
@@ -59,6 +66,21 @@ export function EvaluationView({ facts, state, showPurchase = true, operator = f
   });
   return <section className="demo-card demo-stack" aria-label="经营复盘">
     <div className="demo-heading"><h2><ChartNoAxesCombined size={17} /> 经营复盘</h2></div>
+    {decisions && <section className="demo-stack" aria-label="建议及执行统计">
+      <h3>建议及执行</h3>
+      <div className="demo-stat-grid">
+        <Stat label="建议采纳" value={decisions.adopted} /><Stat label="确认改量" value={decisions.edited ?? '—'} />
+        <Stat label="执行完成" value={`${decisions.completed}/${decisions.tasks}`} />
+        <Stat label="任务执行率" value={decisions.executionRate === null ? '—' : percentage.format(decisions.executionRate)} />
+      </div>
+      <details className="demo-disclosure">
+        <summary>经营规则变更 · {decisions.ruleEvents.length} 次</summary>
+        {decisions.ruleEvents.length === 0 ? <Empty>当前暂无经营规则变更。</Empty> : <ul className="demo-row-list demo-plain-list">
+          {decisions.ruleEvents.slice(0, 12).map(item => <li key={item.id}>{changeLabels[item.type] ?? item.type} · {formatDate(item.occurredAt)}
+            {item.entityRefs.length > 0 && <span className="demo-data-id"> · {item.entityRefs.join('、')}</span>}</li>)}
+        </ul>}
+      </details>
+    </section>}
     {groups.size === 0 && trials.length === 0 && <Empty>待观察期结束后查看实际经营结果。</Empty>}
     {[...groups.entries()].reverse().map(([id, items]) =>
       <section key={id} className="demo-stack">

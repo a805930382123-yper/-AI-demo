@@ -20,20 +20,21 @@ export function acceptPlatformTrial(state: BusinessState, storeId: StoreId, plan
   { state: BusinessState; cartId: string; taskId: string } | { error: string } {
   const data = state.stores[storeId];
   const resource = state.resources.find(item => item.id === plan.resourceId);
-  const skuId = resource?.skuIds[0];
-  if (!data || !resource || resource.type !== 'trial' || !skuId || resource.skuIds.length !== 1) {
+  const skuId = plan.terms?.skuId ?? resource?.skuIds[0];
+  if (!data || !resource || resource.type !== 'trial' || !skuId || !resource.skuIds.includes(skuId)) {
     return { error: '该计划暂无可登记的单品试卖采购。' };
   }
   const product = state.products[skuId];
   const shopSuggestion = data.recommendations.filter(rec => rec.type === 'trial' && rec.skuId === skuId && rec.source !== 'platform' && rec.status !== 'superseded').at(-1);
-  const quote = calculateTrialQuote(state, storeId, skuId);
+  const quote = calculateTrialQuote(state, storeId, skuId, plan.terms?.boxPriceCents);
   const packs = Math.min(resource.firstTrialPacks ?? 1, quote?.packs ?? 0);
   if (packs < 1) return { error: '当前门店的试卖数量、预算或空间待核实。' };
   const at = state.clock.now;
+  const pricePerPackCents = quote?.costPerPackCents ?? product.costPerPackCents;
   const rec: Recommendation = {
     id: `REC-PLAN-${plan.id}-${plan.revision}-${storeId}`, storeId, issueIds: shopSuggestion?.issueIds ?? [],
     skuId, type: 'trial', source: 'platform', planId: plan.id,
-    payload: { packs, units: packs * product.packSize, amountCents: packs * (resource.costPerPackCents ?? product.costPerPackCents),
+    payload: { packs, units: packs * product.packSize, amountCents: packs * pricePerPackCents, pricePerPackCents,
       resourceId: resource.id, window: { from: plan.startsOn, to: plan.endsOn, source: 'trial', skuId } },
     rationale: [`彩华运营推广 · ${plan.name}`, ...resource.conditions ?? [], `方案期限 ${plan.startsOn} 至 ${plan.endsOn}。`],
     dataVersion: data.ledgerVersion, ruleVersion: 'platform-trial-v1', memoryRefs: quote?.memoryRefs ?? [],
@@ -135,9 +136,9 @@ export function selectTrialAssessment(state: BusinessState, storeId: StoreId, ta
   const receivedUnits = measure('trial_received_units') ?? line?.receivedUnits ?? 0;
   const soldUnits = measure('trial_sold_units') ?? sales.reduce((sum, sale) => sum + sale.units, 0);
   const revenueCents = measure('trial_revenue_cents') ?? sales.reduce((sum, sale) => sum + sale.revenueCents, 0);
-  const grossProfitCents = measure('trial_profit_cents') ?? sales.reduce((sum, sale) => sum + sale.revenueCents - sale.units * sale.unitCostCents, 0);
+  const grossProfitCents = measure('trial_profit_cents') ?? sales.reduce((sum, sale) => sum + sale.revenueCents - Math.round(sale.units * sale.unitCostCents), 0);
   const rawStock = stored.length ? measure('trial_remaining_units') ?? null : data.ledger[task.skuId]?.total.quantity ?? null;
-  const targetPercent = resource?.salesTargetPercent ?? null;
+  const targetPercent = plan?.terms?.targetPercent ?? resource?.salesTargetPercent ?? null;
   return {
     taskId, planId: plan?.id, skuId: task.skuId, status: stored.length ? stored.every(item => item.status === 'evaluated') ? 'evaluated' : 'insufficient' : 'observing',
     receivedUnits, soldUnits, remainingUnits: rawStock, sellThroughPercent: receivedUnits ? soldUnits / receivedUnits * 100 : null,

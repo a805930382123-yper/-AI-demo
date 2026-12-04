@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BrainCircuit, MessageSquarePlus } from 'lucide-react';
 import type { BusinessState, Memory, SkuId } from '../domain/types';
+import { businessDate } from '../domain/time';
 import type { DecisionTarget } from './DecisionView';
 import type { Run } from './InventoryView';
 import type { StoreFacts } from './LedgerView';
@@ -102,12 +103,31 @@ export function MemoryView({ state, facts, run, onOpen }: {
   state: BusinessState; facts: StoreFacts; run?: Run; onOpen: (target: DecisionTarget) => void;
 }) {
   const memories = facts.data.memories;
+  const currentDay = businessDate(state.clock.now);
+  const recentDemand = facts.data.demandSignals.filter(item => item.confirmed && businessDate(item.occurredAt) === currentDay);
+  const pendingPurchases = (facts.data.externalPurchases ?? []).filter(item => item.status === 'pending');
+  const peers = state.peerSamples.filter(item => item.format === facts.store.format && item.region === facts.store.region);
   return <div className="demo-stack">
     <section className="demo-card demo-stack">
       <div className="demo-heading"><h2><BrainCircuit size={17} /> 门店记忆</h2><Badge tone="neutral">{memories.length} 条</Badge></div>
       {memories.length === 0 ? <Empty>经营复盘后可查看候选记忆。</Empty> : <p>长期约束由店主确认后应用到适用场景。</p>}
     </section>
     {[...memories].reverse().map(memory => <MemoryCard key={`${memory.id}:${memory.version}`} memory={memory} facts={facts} run={run} onOpen={onOpen} />)}
+    <section className="demo-card demo-stack" aria-label="短期经营上下文">
+      <div className="demo-heading"><h2>短期经营上下文</h2><Badge tone="neutral">{currentDay}</Badge></div>
+      {recentDemand.length === 0 && pendingPurchases.length === 0 ? <Empty>今日暂无新增需求或待确认外采。</Empty> : <ul className="demo-row-list demo-plain-list">
+        {recentDemand.map(signal => <li key={signal.id}>顾客已确认需求 · {state.products[signal.subject as SkuId]?.name ?? signal.subject} · {formatDate(signal.occurredAt)}</li>)}
+        {pendingPurchases.map(report => <li key={report.id}>外采待确认 · {state.products[report.skuId].name} · {report.units}{state.products[report.skuId].retailUnit}</li>)}
+      </ul>}
+    </section>
+    <section className="demo-card demo-stack" aria-label="可比样本">
+      <div className="demo-heading"><h2>可比样本</h2><Badge tone="neutral">只读参照</Badge></div>
+      {peers.length === 0 ? <Empty>当前暂无同地区、同业态的经营参照。</Empty> : <dl className="demo-data-list">
+        <div><dt>同地区及业态</dt><dd>{peers.length} 家</dd></div>
+        <div><dt>彩华内部参照</dt><dd>{peers.filter(item => item.source === '彩华内部').length} 家</dd></div>
+        <div><dt>外部参照</dt><dd>{peers.filter(item => item.source === '外部参照').length} 家</dd></div>
+      </dl>}
+    </section>
     {run && <DemandSignalInput state={state} facts={facts} run={run} />}
   </div>;
 }

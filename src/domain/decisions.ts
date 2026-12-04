@@ -67,7 +67,7 @@ function buildCart(state: BusinessState, data: StoreData, cart: PurchaseCart): P
       const resource = state.resources.find(item => item.id === trial.payload.resourceId);
       const maxPacks = current?.payload.packs ?? trial.payload.packs ?? 0;
       packs = requestedPacks ?? trial.decision?.packs ?? maxPacks;
-      costPerPackCents = resource?.costPerPackCents ?? costPerPackCents;
+      costPerPackCents = trial.payload.pricePerPackCents ?? resource?.costPerPackCents ?? costPerPackCents;
       if (packs > maxPacks) return { error: '试卖箱数超过当前预算、空间或首次试卖约束。' };
       if (data.carts.some(entry => entry.id !== cart.id && entry.status === 'confirmed' && entry.lines.some(line => line.skuId === skuId)) ||
         data.orders.some(order => order.status !== 'cancelled' && order.lines.some(line => line.skuId === skuId))) {
