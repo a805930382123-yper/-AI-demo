@@ -1,0 +1,203 @@
+import { useRef, useState } from 'react';
+import {
+  Archive, Boxes, BrainCircuit, Building2, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
+  type LucideIcon,
+} from 'lucide-react';
+import type { BusinessState, StoreId } from '../domain/types';
+import { addDays, formatClock } from '../domain/time';
+import type { BusinessCommand, CommandResult } from '../services/businessService';
+import { selectOperatorFacts, selectStoreFacts } from '../selectors/business';
+import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
+import { Alert, Badge, Empty, RowButton } from './shared';
+import './demo.css';
+
+type View = 'mobile' | 'engine' | 'admin';
+type Page = 'overview' | 'ledger' | 'profile';
+type PageLink = { id: Page; label: string; icon: LucideIcon };
+
+const views = [
+  { id: 'mobile', label: '门店手机端', icon: Smartphone },
+  { id: 'engine', label: '经营智能体中台', icon: BrainCircuit },
+  { id: 'admin', label: '彩华运营端', icon: Monitor },
+] as const;
+const menu: Record<View, PageLink[]> = {
+  mobile: [
+    { id: 'overview', label: '今日', icon: House },
+    { id: 'ledger', label: '货盘', icon: Boxes },
+    { id: 'profile', label: '我的', icon: UserRound },
+  ],
+  engine: [
+    { id: 'overview', label: '运行总览', icon: House },
+    { id: 'ledger', label: '数据与货盘', icon: Boxes },
+  ],
+  admin: [
+    { id: 'overview', label: '运营总览', icon: House },
+    { id: 'ledger', label: '门店资产', icon: Archive },
+    { id: 'profile', label: '数据与权限', icon: UserRound },
+  ],
+};
+
+interface Props {
+  state: BusinessState;
+  run: (command: BusinessCommand) => CommandResult;
+  onReset: () => string | undefined;
+  legacyPresent: boolean;
+  storageError?: string;
+}
+
+function Profile({ facts, view }: { facts: StoreFacts; view: View }) {
+  const { store } = facts;
+  return <div className="demo-stack">
+    {(view !== 'admin' || store.authorization.assets) && <section className="demo-card demo-stack">
+      <h2>门店档案</h2>
+      <dl className="demo-data-list">
+        <div><dt>门店</dt><dd>{store.name}</dd></div>
+        <div><dt>门店编号</dt><dd>{store.id}</dd></div>
+        <div><dt>区域 / 业态</dt><dd>{store.region} / {store.format}</dd></div>
+        <div><dt>经营面积</dt><dd>{store.areaM2} m²</dd></div>
+        <div><dt>营业时间</dt><dd>{store.businessHours}</dd></div>
+        {view !== 'admin' && <div><dt>数据来源</dt><dd>{store.dataSources.join('、') || '暂无数据来源'}</dd></div>}
+      </dl>
+    </section>}
+    <section className="demo-card demo-stack">
+      <div className="demo-heading"><h2>彩华查看授权</h2><Badge tone="neutral">模拟</Badge></div>
+      <dl className="demo-data-list">
+        <div><dt>门店及建档状态</dt><dd>{store.authorization.assets ? '已授权' : '未授权'}</dd></div>
+        <div><dt>采购记录</dt><dd>{store.authorization.purchasing ? '已授权' : '未授权'}</dd></div>
+        <div><dt>经营汇总</dt><dd>{store.authorization.operationSummary ? '已授权' : '未授权'}</dd></div>
+        <div><dt>经营明细</dt><dd>{store.authorization.operationDetail ? '已授权' : '未授权'}</dd></div>
+      </dl>
+    </section>
+  </div>;
+}
+
+function exportSnapshot(state: BusinessState) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '悦合集经营演示快照.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function DemoApp({ state, run, onReset, legacyPresent, storageError }: Props) {
+  const stores = Object.values(state.stores).map(row => row.store);
+  const [selectedStore, setSelectedStore] = useState<StoreId | undefined>(stores[0]?.id);
+  const [view, setView] = useState<View>('mobile');
+  const [page, setPage] = useState<Page>('overview');
+  const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
+  const resetDialog = useRef<HTMLDialogElement>(null);
+  const store = stores.find(row => row.id === selectedStore) ?? stores[0];
+  const facts = store ? view === 'admin' ? selectOperatorFacts(state, store.id) : selectStoreFacts(state, store.id) : null;
+  const isMobile = view === 'mobile';
+  const viewInfo = views.find(item => item.id === view)!;
+  const ViewIcon = viewInfo.icon;
+  const pageTitle = menu[view].find(item => item.id === page)?.label ?? menu[view][0].label;
+
+  const advance = () => {
+    const targetTime = addDays(state.clock.now, 1);
+    const result = run({ type: 'advance_clock', id: `clock:${targetTime}`, targetTime });
+    setNotice(result.ok ? null : { message: result.error, error: true });
+  };
+  const changeView = (next: View) => {
+    setView(next);
+    setPage('overview');
+    setNotice(null);
+  };
+  const changeStore = (next: StoreId) => {
+    setSelectedStore(next);
+    setNotice(null);
+  };
+  const reset = () => {
+    resetDialog.current?.close();
+    const error = onReset();
+    if (error) return;
+    setSelectedStore(stores[0]?.id);
+    changeView('mobile');
+    setNotice({ message: '已恢复新版演示初始数据。' });
+  };
+
+  const navigation = <nav className={isMobile ? 'demo-phone-nav' : ''} aria-label={isMobile ? '门店导航' : '工作台导航'}>
+    {menu[view].map(({ id, label, icon: Icon }) => <button key={id} type="button" className="demo-tab" aria-pressed={page === id} onClick={() => setPage(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
+  </nav>;
+  const content = !facts ? <Empty>{view === 'admin' ? '该门店未开放资产查看授权。' : '没有可用的门店档案。'}</Empty>
+    : page === 'ledger' ? <LedgerView
+      key={`${view}:${store?.id}`} facts={facts} mobile={isMobile}
+      showOperation={view !== 'admin' || facts.store.authorization.operationDetail}
+      showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} />
+    : page === 'profile' ? <Profile facts={facts} view={view} />
+    : <div className="demo-stack">
+      {isMobile && <section className="demo-card demo-hero">
+        <h1>今日经营</h1>
+        <p>{facts.store.region} · {facts.store.format}</p>
+      </section>}
+      <CoverageSection facts={facts} allowed={view !== 'admin' || facts.store.authorization.operationSummary} />
+      <section className="demo-card demo-stack">
+        <h2>{isMobile ? '经营工具' : '门店档案入口'}</h2>
+        <RowButton title={view === 'admin' ? '查看门店资产' : '查看货盘档案'} detail="商品、库存和在途" onClick={() => setPage('ledger')} />
+      </section>
+    </div>;
+
+  return <div className="demo-app">
+    <header className="demo-bar">
+      <div className="demo-bar-inner">
+        <div className="demo-brand-v2"><span className="demo-brand-icon"><Store size={21} aria-hidden="true" /></span>
+          <div><strong>悦合集门店 AI 经营助手</strong><small>觅决 × 彩华</small></div>
+        </div>
+        <nav className="demo-tabs" aria-label="演示视角">
+          {views.map(({ id, label, icon: Icon }) => <button type="button" className="demo-tab" key={id} aria-pressed={view === id}
+            onClick={() => changeView(id)}><Icon size={15} aria-hidden="true" />{label}</button>)}
+        </nav>
+      </div>
+      <div className="demo-control-strip">
+        <div className="demo-bar-inner">
+          <div className="demo-control-group">
+            <Badge tone="neutral">模拟数据</Badge>
+            <label htmlFor="demo-store">样板门店</label>
+            <select id="demo-store" className="demo-select" value={store?.id ?? ''} onChange={event => changeStore(event.currentTarget.value as StoreId)}>
+              {stores.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <div className="demo-control-group">
+            <span className="demo-control-label">模拟时钟</span>
+            <time className="demo-clock" dateTime={state.clock.now} aria-live="polite"><Clock3 size={14} aria-hidden="true" />{formatClock(state.clock.now)}</time>
+            <button type="button" className="demo-button compact" onClick={advance}>推进 1 天</button>
+          </div>
+          <button type="button" className="demo-button plain compact" onClick={() => resetDialog.current?.showModal()}><RotateCcw size={14} />重置演示</button>
+        </div>
+      </div>
+    </header>
+    {(storageError || notice) && <Alert error={Boolean(storageError || notice?.error)}>{storageError || notice?.message}</Alert>}
+    {legacyPresent && <Alert>已载入新版演示。此浏览器中的旧版演示记录仍可保留。</Alert>}
+    {isMobile ? <main className="demo-mobile-stage">
+      <section className="demo-phone" aria-label="门店手机端">
+        <header className="demo-phone-header">
+          <div><p>我的门店</p><strong>{store?.name}</strong></div><Badge tone="neutral">{store?.id}</Badge>
+        </header>
+        <div key={`${store?.id}:${page}`} className="demo-phone-body">{content}</div>
+        {navigation}
+      </section>
+    </main> : <div className="demo-desktop">
+      <aside className="demo-sidebar">
+        <div className="demo-sidebar-title"><ViewIcon size={18} />{viewInfo.label}</div>
+        {navigation}
+      </aside>
+      <main className="demo-desktop-body">
+        <header className="demo-desktop-heading">
+          <div><h1>{pageTitle}</h1><p>{facts ? facts.store.name : '资产未授权'}</p></div>
+          {facts && <Badge tone="neutral"><Building2 size={13} />{facts.store.id}</Badge>}
+        </header>
+        {content}
+      </main>
+    </div>}
+    <dialog ref={resetDialog} className="demo-modal" aria-labelledby="reset-heading">
+      <h2 id="reset-heading">重置新版演示？</h2>
+      <p>此操作会用初始数据替换当前演示。你可以先导出当前快照。</p>
+      <div className="demo-actions">
+        <button type="button" className="demo-button" onClick={() => resetDialog.current?.close()} autoFocus>取消</button>
+        <button type="button" className="demo-button" onClick={() => exportSnapshot(state)}><Download size={15} />导出快照</button>
+        <button type="button" className="demo-button danger" onClick={reset}>确认重置</button>
+      </div>
+    </dialog>
+  </div>;
+}
