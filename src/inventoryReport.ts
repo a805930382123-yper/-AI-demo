@@ -1,21 +1,20 @@
-import type { Item } from './data';
-import { retailUnit, type InventoryEntry } from './storeInventory';
-
-const aliases: Record<string, string> = { daily5: '冰红茶', diagnosis1: '冰糖雪梨', diagnosis10: '芒果布丁' };
+interface ReportProduct { id: string; name: string; unit: string }
+interface InventoryEntry { shelf?: number; backroom?: number; expiresOn?: string }
 const markers = /(货架上?|架上)|(后仓里?|仓库里?)|(最近到期日|到期日|到期|效期)/g;
 const exactCount = /^(\d{1,5}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])(?:\s*整?([瓶听罐袋份盒包杯个条件箱提]))?$/;
 const unknownCount = /^(?:未知|(?:还|尚|尚且)?(?:没|未)(?:有)?(?:看过?|查看|核实|盘点)|待核实|不确定|不知道|不清楚)$/;
 
-export function parseInventoryReport(report: string, products: Item[]) {
-  const rows = new Map<string, { item: Item; entry: InventoryEntry }>();
+export function parseInventoryReport<T extends ReportProduct>(report: string, products: T[]) {
+  const rows = new Map<string, { item: T; entry: InventoryEntry }>();
   const unresolved: string[] = [];
   const unverified: { item: string; field: string; reason: string; line: string }[] = [];
   for (const line of report.split(/[\n；;]+/).map(line => line.trim()).filter(Boolean)) {
-    const matches = products.filter(item => line.includes(item.name) || (aliases[item.id] && line.includes(aliases[item.id])));
     const parts = [...line.matchAll(markers)];
+    const itemName = line.slice(0, parts[0]?.index).replace(/[\s，、,:：。]+$/u, '');
+    const matches = products.filter(item => line.includes(item.name) || item.id === itemName || (itemName.length > 1 && item.name.endsWith(itemName)));
     if (matches.length !== 1 || !parts.length) { unresolved.push(line); continue; }
     const item = matches[0];
-    const unit = retailUnit(item);
+    const unit = item.unit;
     const entry: InventoryEntry = {};
     for (const [index, part] of parts.entries()) {
       const field = part[1] ? 'shelf' : part[2] ? 'backroom' : 'expiresOn';

@@ -1,13 +1,20 @@
-import type { SkuId, StoreId } from './types';
+import type { InventoryConfirmation, InventoryReading, InventorySession, LocationId, SkuId, StoreId } from './types';
+
+export type InventoryCommand = { storeId: StoreId; sessionId: string } & (
+  | { type: 'start-inventory'; scope: InventorySession['scope']; targetIds: (SkuId | LocationId)[] }
+  | { type: 'record-inventory'; readings: InventoryReading[]; unmatched?: string[] }
+  | { type: 'confirm-inventory'; observationIds: string[]; completeSkuIds: SkuId[]; activateSkuIds: SkuId[] }
+);
 
 export type Command = { commandId: string } & (
   | { type: 'advance-clock'; targetTime: number }
   | { type: 'sync-book-stock'; storeId: StoreId; skuId: SkuId; units: number; observedAt: number }
+  | InventoryCommand
 );
 
 type EventMetadata = {
   eventId: string;
-  actor: 'simulation' | 'system';
+  actor: 'simulation' | 'system' | 'owner';
   occurredAt: number;
   recordedAt: number;
   entityRefs: string[];
@@ -17,6 +24,8 @@ type EventMetadata = {
 export type BusinessEvent = EventMetadata & (
   | { type: 'clock-advanced'; payload: { from: number; to: number } }
   | { type: 'book-stock-synced'; storeId: StoreId; payload: { skuId: SkuId; units: number; ledgerVersion: number } }
+  | { type: 'inventory-started' | 'inventory-draft-saved'; storeId: StoreId; payload: { sessionId: string } }
+  | { type: 'inventory-confirmed'; storeId: StoreId; payload: InventoryConfirmation & { sessionId: string; ledgerVersion: number } }
 );
 
 export interface PendingEvent {

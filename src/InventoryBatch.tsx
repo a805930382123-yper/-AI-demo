@@ -23,14 +23,14 @@ export function InventoryBatch({ products, confirm }: { products: Item[]; confir
         setPreview(undefined); setDone(0); setSample(true);
       }}>填入演示样例</button>
       <button className="button primary small" disabled={!report.trim()} onClick={() => {
-        setPreview(parseInventoryReport(report, products)); setDone(0);
+        setPreview(parseInventoryReport(report, products.map(item => ({ id: item.id, name: item.name, unit: retailUnit(item) })))); setDone(0);
       }}>提取观察</button>
     </div>
     {preview && <div className="inventory-batch-preview" aria-label="观察待确认">
       <strong>{sample ? '演示样例 · 观察待确认' : '观察待确认'}</strong>
       {preview.rows.map(({ item, entry }) => <p key={item.id}>{item.name}
-        {entry.shelf !== undefined && ` · 货架 ${entry.shelf}${retailUnit(item)}`}
-        {entry.backroom !== undefined && ` · 后仓 ${entry.backroom}${retailUnit(item)}`}
+        {entry.shelf !== undefined && ` · 货架 ${entry.shelf}${item.unit}`}
+        {entry.backroom !== undefined && ` · 后仓 ${entry.backroom}${item.unit}`}
         {entry.expiresOn && ` · 到期日 ${entry.expiresOn}`}</p>)}
       {preview.unverified.map(({ item, field, reason }, index) => <p key={index}>{item} · {field}未核实 · {reason}</p>)}
       {preview.unresolved.length > 0 && <p>请补商品名称或位置：{preview.unresolved.join('；')}</p>}

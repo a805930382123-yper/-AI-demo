@@ -1,10 +1,13 @@
 import type { BusinessState } from '../domain/businessState';
+import { dayMs } from '../domain/dates.ts';
+import { refreshIssues } from '../domain/diagnosis.ts';
+import { sampleLocations } from './locations.ts';
 import type {
-  DataQuality, FactSource, HistoricalPurchase, InventoryFact, InventoryScope, LedgerItem, Location,
+  DataQuality, FactSource, HistoricalPurchase, InventoryFact, InventoryScope, LedgerItem,
   LocationId, Order, PeerSample, PlatformResource, Product, SalesRecord, SkuId, Store, StoreLedger,
 } from '../domain/types';
 
-export const dayMs = 86_400_000;
+export { dayMs } from '../domain/dates.ts';
 export const baselineTime = Date.parse('2026-09-28T09:00:00+08:00');
 export const fixtureVersion = 1;
 
@@ -18,14 +21,6 @@ const catalog: [SkuId, string, string, string, number, number, number][] = [
   ['SKU-007', '红烧牛肉方便面', '方便食品', '桶', 12, 3600, 500],
   ['SKU-008', '纯牛奶', '乳制品', '盒', 12, 4800, 600],
   ['SKU-009', '无糖乌龙茶', '无糖茶', '瓶', 15, 6000, 600],
-];
-
-const locations: [LocationId, string, Location['type']][] = [
-  ['LOC-001', '常温饮料区', 'display'],
-  ['LOC-002', '零食区', 'display'],
-  ['LOC-003', '冷柜区', 'display'],
-  ['LOC-004', '食品区', 'display'],
-  ['LOC-005', '后仓', 'backroom'],
 ];
 
 const historicalStart = Date.UTC(2026, 7, 31);
@@ -149,7 +144,7 @@ export function initialBusinessState(): BusinessState {
         storeId, skuId, status: index === 2 ? 'historical' : 'active',
         source: index === 2 ? 'purchase' : 'inventory', updatedAt: baselineTime,
       })),
-      locations: index === 2 ? [] : locations.map(([locationId, name, type]) => ({ storeId, locationId, name, type })),
+      locations: index === 2 ? [] : sampleLocations(storeId),
       inventory, sales, orders, historicalPurchases,
       demandSignals: Array.from({ length: index === 0 ? 3 : index === 1 ? 2 : 0 }, (_, i) => ({
         signalId: `demand-${storeId}-${i + 1}`, storeId, categoryId: '无糖茶', confirmed: true,
@@ -185,6 +180,6 @@ export function initialBusinessState(): BusinessState {
 
   return {
     clock: { now: baselineTime, pendingEvents: [], processedEventIds: [], scenarioId: 'baseline', seedVersion: fixtureVersion },
-    stores: ledgers, products, peerSamples, resources, plans: [], events: [],
+    stores: ledgers.map(ledger => refreshIssues(ledger, products, baselineTime)), products, peerSamples, resources, plans: [], events: [],
   };
 }

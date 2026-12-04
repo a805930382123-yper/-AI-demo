@@ -1,7 +1,8 @@
 import type { BusinessState } from '../domain/businessState';
 import type { Command } from '../domain/events';
-import type { StoreId } from '../domain/types';
+import type { InventoryReading, StoreId } from '../domain/types';
 import { fixtureVersion, initialBusinessState } from '../fixtures/demo.ts';
+import { locationOptions } from '../fixtures/locations.ts';
 import { dispatchCommand } from './businessService.ts';
 
 export const demoStorageKey = 'yuehe-retail-demo-v2';
@@ -30,6 +31,43 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function parseInventoryCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
+  const ledger = business.stores.find(row => row.store.storeId === input.storeId);
+  if (!ledger || typeof input.sessionId !== 'string') return null;
+  const base = { commandId, storeId: ledger.store.storeId, sessionId: input.sessionId };
+  const sku = (value: unknown) => business.products.find(row => row.skuId === value)?.skuId;
+  const possibleLocations = locationOptions(ledger);
+  const location = (value: unknown) => possibleLocations.find(row => row.locationId === value)?.locationId;
+  const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+  if (input.type === 'start-inventory' && (input.scope === 'focus' || input.scope === 'area' || input.scope === 'full') && strings(input.targetIds)) {
+    const targetIds = input.targetIds.map(id => sku(id) ?? location(id));
+    if (targetIds.some(id => id === undefined)) return null;
+    return { ...base, type: input.type, scope: input.scope, targetIds: targetIds.filter(id => id !== undefined) };
+  }
+  if (input.type === 'record-inventory' && Array.isArray(input.readings) && (input.unmatched === undefined || strings(input.unmatched))) {
+    const readings: InventoryReading[] = [];
+    for (const row of input.readings as unknown[]) {
+      if (!isObject(row) || !isObject(row.target) || (row.quantity !== null && typeof row.quantity !== 'number') ||
+        (row.observedAt !== undefined && typeof row.observedAt !== 'number') ||
+        (row.source !== 'manual' && row.source !== 'text' && row.source !== 'voice' && row.source !== 'barcode' && row.source !== 'photo')) return null;
+      const skuId = sku(row.skuId);
+      const locationId = location(row.target.locationId);
+      if (!skuId || (row.target.scope !== 'total' && (row.target.scope !== 'location' || !locationId))) return null;
+      readings.push({ skuId, target: row.target.scope === 'total' ? { scope: 'total' } : { scope: 'location', locationId: locationId! },
+        source: row.source, quantity: row.quantity, observedAt: row.observedAt });
+    }
+    return { ...base, type: input.type, readings, unmatched: input.unmatched };
+  }
+  if (input.type === 'confirm-inventory' && strings(input.observationIds) && strings(input.completeSkuIds) && strings(input.activateSkuIds)) {
+    const completeSkuIds = input.completeSkuIds.map(sku);
+    const activateSkuIds = input.activateSkuIds.map(sku);
+    if ([...completeSkuIds, ...activateSkuIds].some(id => id === undefined)) return null;
+    return { ...base, type: input.type, observationIds: input.observationIds,
+      completeSkuIds: completeSkuIds.filter(id => id !== undefined), activateSkuIds: activateSkuIds.filter(id => id !== undefined) };
+  }
+  return null;
+}
+
 export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession {
   const fresh = initialDemoSession();
   let saved: unknown;
@@ -47,7 +85,7 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
   const commands: Command[] = [];
   for (const input of saved.commands as unknown[]) {
     if (!isObject(input) || typeof input.commandId !== 'string') return fresh;
-    let command: Command;
+    let command: Command | null;
     if (input.type === 'advance-clock' && typeof input.targetTime === 'number') {
       command = { type: input.type, commandId: input.commandId, targetTime: input.targetTime };
     } else if (input.type === 'sync-book-stock' && typeof input.units === 'number' && typeof input.observedAt === 'number') {
@@ -57,8 +95,9 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
       command = { type: input.type, commandId: input.commandId, storeId: store.store.storeId, skuId: product.skuId,
         units: input.units, observedAt: input.observedAt };
     } else {
-      return fresh;
+      command = parseInventoryCommand(input, business, input.commandId);
     }
+    if (!command) return fresh;
     const result = dispatchCommand(business, command);
     if (result.status === 'rejected') return fresh;
     business = result.state;

@@ -189,7 +189,10 @@ test('clock uses simulated dates, rejects backward moves and does not manufactur
   const next = dispatchCommand(state, command);
   assert.equal(next.status, 'applied');
   assert.equal(formatSimulationTime(next.state.clock.now), '2026/09/29 09:00');
-  assert.equal(next.state.stores, state.stores);
+  next.state.stores.forEach((ledger, i) => {
+    assert.equal(ledger.inventory, state.stores[i].inventory);
+    assert.equal(ledger.orders, state.stores[i].orders);
+  });
   assert.equal(dispatchCommand(next.state, command).status, 'duplicate');
 });
 

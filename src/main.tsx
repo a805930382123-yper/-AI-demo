@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrainCircuit, ChevronDown, Monitor, RotateCcw, Smartphone, Store } from 'lucide-react';
+import type { Command } from './domain/events';
 import type { View } from './domain/types';
 import { dayMs } from './fixtures/demo';
 import { formatSimulationTime, selectStoreFacts } from './selectors/storeFacts';
@@ -17,9 +18,11 @@ const secondaryViews = [
 function App() {
   const [session, setSession] = useState(() => loadDemoSession(window.localStorage));
   const [mode, setMode] = useState<View>('mobile');
+  const [viewRevision, setViewRevision] = useState(0);
   const [notice, setNotice] = useState('');
   const { business, storeId, commands } = session;
   const facts = selectStoreFacts(business, storeId, mode);
+  const ledger = business.stores.find(row => row.store.storeId === storeId)!;
 
   const commit = (next: DemoSession, message = '') => {
     setSession(next);
@@ -31,12 +34,14 @@ function App() {
     }
   };
 
-  const advance = () => {
-    const targetTime = business.clock.now + dayMs;
-    const command = { type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime } as const;
+  const execute = (command: Command) => {
     const next = dispatchCommand(business, command);
-    if (next.status === 'applied') commit({ ...session, business: next.state, commands: [...commands, command] });
-    else if (next.status === 'rejected') setNotice(next.reason ?? '模拟时间未更新。');
+    if (next.status === 'applied') {
+      commit({ ...session, business: next.state, commands: [...commands, command] }, command.type === 'confirm-inventory' ? '已提交勾选观察，货盘已更新' : '');
+      return true;
+    }
+    if (next.status === 'rejected') setNotice(next.reason ?? '此次操作未保存。');
+    return false;
   };
 
   const exportData = () => {
@@ -69,6 +74,8 @@ function App() {
           <button className="button subtle small demo-reset" aria-label="重置演示数据" title="重置演示数据" onClick={() => {
             if (window.confirm('将恢复新版演示的初始门店和日期。需要保留当前数据时，可先取消并导出。')) {
               commit(initialDemoSession(), '演示数据已重置');
+              setMode('mobile');
+              setViewRevision(revision => revision + 1);
             }
           }}><RotateCcw size={15} /><span>重置演示数据</span></button>
         </div>
@@ -81,12 +88,15 @@ function App() {
           }}>{business.stores.map(({ store }) => <option key={store.storeId} value={store.storeId}>{store.name}</option>)}</select>
         </div>
         <time dateTime={new Date(business.clock.now).toISOString()}>{formatSimulationTime(business.clock.now)}</time>
-        <button className="button secondary small" onClick={advance}>推进 1 天</button>
+        <button className="button secondary small" onClick={() => {
+          const targetTime = business.clock.now + dayMs;
+          execute({ type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime });
+        }}>推进 1 天</button>
         <button className="button subtle small" onClick={exportData}>导出演示数据</button>
       </div>
       {notice && <p role="status" className="sim-status">{notice}</p>}
     </header>
-    <StoreFactView key={mode + storeId} view={mode} facts={facts} />
+    <StoreFactView key={mode + storeId + viewRevision} view={mode} facts={facts} ledger={ledger} products={business.products} execute={execute} />
   </>;
 }
 

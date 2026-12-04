@@ -1,5 +1,8 @@
 import type { BusinessState } from '../domain/businessState';
 import type { BusinessEvent, Command } from '../domain/events';
+import { refreshIssues } from '../domain/diagnosis.ts';
+import { updateInventorySession } from '../domain/inventory.ts';
+import { locationOptions } from '../fixtures/locations.ts';
 
 const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
 
@@ -34,7 +37,7 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       if (!Number.isSafeInteger(targetTime) || targetTime <= now || targetTime > lastSimulationTime) {
         return { status: 'rejected', state, events: [], reason: '请选择有效且晚于当前时间的模拟日期。' };
       }
-      return addEvent({ ...state, clock: { ...state.clock, now: targetTime } }, {
+      return addEvent({ ...state, clock: { ...state.clock, now: targetTime }, stores: state.stores.map(ledger => refreshIssues(ledger, state.products, targetTime)) }, {
         ...metadata, type: 'clock-advanced', actor: 'simulation', occurredAt: targetTime, recordedAt: targetTime,
         entityRefs: [state.clock.scenarioId], payload: { from: now, to: targetTime },
       });
@@ -56,11 +59,26 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       const version = ledger.ledgerVersion + 1;
       const book = { ...item.book, quantity: units, quality: 'effective' as const, source: 'erp' as const,
         observedAt, updatedAt: now, eventId, ledgerVersion: version };
-      const next = { ...ledger, ledgerVersion: version, inventory: ledger.inventory.map(row => row === item ? { ...row, book } : row) };
+      const next = refreshIssues({ ...ledger, ledgerVersion: version, inventory: ledger.inventory.map(row => row === item ? { ...row, book } : row) }, state.products, now);
       return addEvent({ ...state, stores: state.stores.map(row => row === ledger ? next : row) }, {
         ...metadata, type: 'book-stock-synced', actor: 'system', occurredAt: observedAt, storeId,
         entityRefs: [storeId, skuId], payload: { skuId, units, ledgerVersion: version },
       });
+    }
+    case 'start-inventory':
+    case 'record-inventory':
+    case 'confirm-inventory': {
+      const { storeId, sessionId } = command;
+      const ledger = state.stores.find(row => row.store.storeId === storeId);
+      if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
+      const update = updateInventorySession(ledger, command, state.products, locationOptions(ledger), now, eventId);
+      if ('reason' in update) return { status: 'rejected', state, events: [], reason: update.reason };
+      const next = update.confirmation ? refreshIssues(update.ledger, state.products, now) : update.ledger;
+      const header = { ...metadata, storeId, actor: 'owner' as const, occurredAt: now, entityRefs: [storeId, sessionId] };
+      const event: BusinessEvent = update.confirmation ? {
+        ...header, type: 'inventory-confirmed', payload: { ...update.confirmation, sessionId, ledgerVersion: next.ledgerVersion },
+      } : { ...header, type: command.type === 'start-inventory' ? 'inventory-started' : 'inventory-draft-saved', payload: { sessionId } };
+      return addEvent({ ...state, stores: state.stores.map(row => row === ledger ? next : row) }, event);
     }
   }
 }

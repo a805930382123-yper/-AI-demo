@@ -96,12 +96,23 @@ export interface InventoryObservation {
   confirmed: boolean;
 }
 
+export type InventoryReading = Omit<InventoryObservation, 'observationId' | 'confirmed' | 'observedAt'> & { observedAt?: number };
+
+export interface InventoryConfirmation {
+  eventId: string;
+  confirmedAt: number;
+  observationIds: string[];
+  differences: { skuId: SkuId; book: number | null; effective: number | null; difference: number | null }[];
+}
+
 export interface InventorySession {
   sessionId: string;
   storeId: StoreId;
   scope: 'focus' | 'area' | 'full';
   targetIds: (SkuId | LocationId)[];
   observations: InventoryObservation[];
+  unmatched: string[];
+  confirmations: InventoryConfirmation[];
   status: 'draft' | 'confirmed';
   startedAt: number;
   confirmedAt?: number;
@@ -164,6 +175,10 @@ export interface Issue {
   storeId: StoreId;
   type: string;
   subjectKey: string;
+  title: string;
+  detail: string;
+  skuId?: SkuId;
+  locationIds: LocationId[];
   evidenceRefs: string[];
   diagnosisScopes: DiagnosisView[];
   severity: 'urgent' | 'today' | 'plan' | 'opportunity';

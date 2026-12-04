@@ -1,6 +1,6 @@
 import type { BusinessState } from '../domain/businessState';
 import type { StoreId, View } from '../domain/types';
-import { dayMs } from '../fixtures/demo.ts';
+import { historicalWindow } from '../domain/dates.ts';
 
 const simulationDateTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -17,8 +17,7 @@ export function selectStoreFacts(state: BusinessState, storeId: StoreId, view: V
   const confirmed = assortment.filter(row => row.status === 'active' || row.status === 'trial');
   const effectiveCount = confirmed.filter(row => inventory.some(item =>
     item.skuId === row.skuId && item.total.quality === 'effective' && item.total.quantity !== null)).length;
-  const today = new Date(state.clock.now + 8 * 3_600_000).toISOString().slice(0, 10);
-  const firstDay = new Date(Date.parse(today) - 28 * dayMs).toISOString().slice(0, 10);
+  const { today, firstDay } = historicalWindow(state.clock.now);
   const availableOrders = orders.filter(order => order.status === 'confirmed' || order.status === 'shipping' ||
     order.status === 'partial' || order.status === 'exception');
 
