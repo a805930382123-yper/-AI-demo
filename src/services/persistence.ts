@@ -98,7 +98,13 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
       command = parseInventoryCommand(input, business, input.commandId);
     }
     if (!command) return fresh;
-    const result = dispatchCommand(business, command);
+    let result = dispatchCommand(business, command);
+    // Earlier R2 builds accepted a complete total while discarding explicitly unknown positions.
+    while (command.type === 'confirm-inventory' && result.status === 'rejected' && result.incompleteSkuId) {
+      const incompleteSkuId = result.incompleteSkuId;
+      command = { ...command, completeSkuIds: command.completeSkuIds.filter(skuId => skuId !== incompleteSkuId) };
+      result = dispatchCommand(business, command);
+    }
     if (result.status === 'rejected') return fresh;
     business = result.state;
     if (result.status === 'applied') commands.push(command);

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Command } from '../domain/events';
-import { updateInventorySession } from '../domain/inventory';
+import { hasUnresolvedPosition, updateInventorySession } from '../domain/inventory';
 import type { InventoryReading, InventorySession, Location, LocationId, Product, SkuId, StoreLedger } from '../domain/types';
 import { locationOptions } from '../fixtures/locations';
 import { parseInventoryReport } from '../inventoryReport';
@@ -97,11 +97,18 @@ function CountForm({ ledger, products, locations, session, execute, changeScope,
   const { storeId, sessionId } = session;
   const canComplete = (id: SkuId) => selection.some(row => row.skuId === id && row.target.scope === 'location' && row.quantity !== null) &&
     !selection.some(row => row.skuId === id && row.target.scope === 'total' && row.quantity !== null);
-  const confirmation = {
-    type: 'confirm-inventory', storeId, sessionId, observationIds: selection.map(row => row.observationId),
-    completeSkuIds: complete.filter(canComplete), activateSkuIds: activate.filter(id => selectedSkus.includes(id)),
-  } as const;
-  const preview = selection.length ? updateInventorySession(ledger, confirmation, products, locations, now, 'preview') : null;
+  const unsubmitted = draft.filter(row => !review?.includes(row.observationId));
+  const partialConfirmation = {
+    type: 'confirm-inventory' as const, storeId, sessionId, observationIds: selection.map(row => row.observationId),
+    completeSkuIds: [], activateSkuIds: activate.filter(id => selectedSkus.includes(id)),
+  };
+  const partialPreview = selection.length ? updateInventorySession(ledger, partialConfirmation, products, locations, now, 'preview') : null;
+  const unknownPosition = (id: SkuId) => {
+    const projected = partialPreview && 'ledger' in partialPreview ? partialPreview.ledger : ledger;
+    return hasUnresolvedPosition(id, projected.inventory.find(row => row.skuId === id)?.positions ?? [], unsubmitted);
+  };
+  const confirmation = { ...partialConfirmation, completeSkuIds: complete.filter(id => canComplete(id) && !unknownPosition(id)) };
+  const preview = confirmation.completeSkuIds.length ? updateInventorySession(ledger, confirmation, products, locations, now, 'preview') : partialPreview;
   const nameOf = (target: InventoryReading['target']) => target.scope === 'total' ? '全店总量' :
     locations.find(row => row.locationId === target.locationId)!.name;
   const record = (readings: InventoryReading[], unmatched?: string[]) => execute({
@@ -166,9 +173,12 @@ function CountForm({ ledger, products, locations, session, execute, changeScope,
         {selectedSkus.map(id => {
           const name = products.find(row => row.skuId === id)!.name;
           const hasAssortment = ledger.assortment.some(row => row.skuId === id && (row.status === 'active' || row.status === 'trial'));
+          const canSummarize = canComplete(id);
+          const needsRecheck = canSummarize && unknownPosition(id);
           return <div key={id}>
-            {canComplete(id) && <label className="r2-check"><input type="checkbox" checked={complete.includes(id)} onChange={event =>
+            {canSummarize && <label className="r2-check"><input type="checkbox" disabled={needsRecheck} checked={complete.includes(id) && !needsRecheck} onChange={event =>
               setComplete(event.target.checked ? [...complete, id] : complete.filter(sku => sku !== id))} />{name} · 已核实全部存放位置</label>}
+            {needsRecheck && <p>仍有位置数量未知。可先提交已核实的位置，补核后再确认总量。</p>}
             {!hasAssortment && <label className="r2-check"><input type="checkbox" checked={activate.includes(id)} onChange={event =>
               setActivate(event.target.checked ? [...activate, id] : activate.filter(sku => sku !== id))} />确认{name}在售</label>}
           </div>;

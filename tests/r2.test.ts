@@ -264,3 +264,66 @@ test('resolved discrepancies retain history when a new ERP reading reopens the s
   assert.notEqual(fresh.issueId, original.issueId);
   assert.equal(run.ledger().issues.find(row => row.issueId === original.issueId)?.status, 'resolved');
 });
+
+test('S04 rejects a complete total when front 8 and an explicitly unknown rear are submitted together', () => {
+  const run = flow(c);
+  const id = run.start('focus', [water]);
+  run.draft(id, [count(water, display, 8), count(water, backroom, null)]);
+  const ids = run.session(id).observations.map(row => row.observationId);
+  for (const observationIds of [ids, ids.slice(0, 1)]) {
+    const result = dispatchCommand(run.state(), { type: 'confirm-inventory', commandId: 'premature-total',
+      storeId: c, sessionId: id, observationIds, completeSkuIds: [water], activateSkuIds: [water] });
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.state, run.state());
+  }
+
+  run.submit(id, [], [water]);
+  assert.equal(run.item(water).total.quantity, null);
+  assert.equal(run.item(water).positions.find(row => row.scope === 'location' && row.locationId === backroom)?.quantity, null);
+  assert.equal(run.facts().effectiveCount, 0);
+  const rear = run.start('area', [backroom]);
+  run.draft(rear, [count(water, backroom, 16)]);
+  run.submit(rear, [water]);
+  assert.equal(run.item(water).total.quantity, 24);
+  assert.equal(run.facts().effectiveCount, 1);
+});
+
+test('S04 a rear count recorded as unknown still prevents completion in a later front-only session', () => {
+  const run = flow(c);
+  const rear = run.start('area', [backroom]);
+  run.draft(rear, [count(water, backroom, null)]);
+  run.submit(rear);
+  const front = run.start('focus', [water]);
+  run.draft(front, [count(water, display, 8)]);
+  const result = dispatchCommand(run.state(), { type: 'confirm-inventory', commandId: 'front-only',
+    storeId: c, sessionId: front, observationIds: [run.session(front).observations[0].observationId],
+    completeSkuIds: [water], activateSkuIds: [water] });
+  assert.equal(result.status, 'rejected');
+  assert.equal(result.state, run.state());
+
+  run.submit(front, [], [water]);
+  assert.equal(run.item(water).total.quantity, null);
+  assert.equal(run.facts().effectiveCount, 0);
+  const followUp = run.start('area', [backroom]);
+  run.draft(followUp, [count(water, backroom, 16)]);
+  run.submit(followUp, [water]);
+  assert.equal(run.item(water).total.quantity, 24);
+  assert.equal(run.facts().effectiveCount, 1);
+  assert.equal(run.session(rear).observations[0].quantity, null);
+});
+
+test('replay corrects previously accepted incomplete totals while retaining every recorded observation', () => {
+  const run = flow(c);
+  const id = run.start('focus', [water]);
+  run.draft(id, [count(water, display, 8), count(water, backroom, null)]);
+  run.submit(id, [], [water]);
+  const commands = run.commands.map(command => command.type === 'confirm-inventory' ? { ...command, completeSkuIds: [water] } : command);
+  const cache = new Map<string, string>();
+  const storage = { getItem: (key: string) => cache.get(key) ?? null, setItem: (key: string, value: string) => cache.set(key, value) };
+  saveDemoSession(storage, { storeId: c, business: run.state(), commands });
+  const corrected = loadDemoSession(storage);
+  assert.deepEqual(corrected.business, run.state());
+  assert.equal(corrected.commands.length, commands.length);
+  assert.deepEqual(corrected.commands.at(-1), run.commands.at(-1));
+  assert.deepEqual(corrected.business.stores[2].sessions[0].observations.map(row => [row.quantity, row.confirmed]), [[8, true], [null, true]]);
+});

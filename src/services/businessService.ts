@@ -1,5 +1,6 @@
 import type { BusinessState } from '../domain/businessState';
 import type { BusinessEvent, Command } from '../domain/events';
+import type { SkuId } from '../domain/types';
 import { refreshIssues } from '../domain/diagnosis.ts';
 import { updateInventorySession } from '../domain/inventory.ts';
 import { locationOptions } from '../fixtures/locations.ts';
@@ -8,7 +9,7 @@ const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
 
 type CommandResult =
   | { status: 'applied'; state: BusinessState; events: [BusinessEvent] }
-  | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string };
+  | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string; incompleteSkuId?: SkuId };
 
 export function dispatchCommand(state: BusinessState, command: Command): CommandResult {
   const eventId = 'event-' + command.commandId;
@@ -72,7 +73,7 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       const ledger = state.stores.find(row => row.store.storeId === storeId);
       if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
       const update = updateInventorySession(ledger, command, state.products, locationOptions(ledger), now, eventId);
-      if ('reason' in update) return { status: 'rejected', state, events: [], reason: update.reason };
+      if ('reason' in update) return { status: 'rejected', state, events: [], reason: update.reason, incompleteSkuId: update.incompleteSkuId };
       const next = update.confirmation ? refreshIssues(update.ledger, state.products, now) : update.ledger;
       const header = { ...metadata, storeId, actor: 'owner' as const, occurredAt: now, entityRefs: [storeId, sessionId] };
       const event: BusinessEvent = update.confirmation ? {

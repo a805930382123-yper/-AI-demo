@@ -6,10 +6,15 @@ import type {
 
 type InventoryChange =
   | { ledger: StoreLedger; confirmation?: InventoryConfirmation }
-  | { reason: string };
+  | { reason: string; incompleteSkuId?: SkuId };
 
 function sameTarget(a: InventoryScope, b: InventoryScope) {
   return a.scope === 'location' ? b.scope === 'location' && a.locationId === b.locationId : b.scope === 'total';
+}
+
+export function hasUnresolvedPosition(skuId: SkuId, positions: InventoryFact[], unsubmitted: InventoryObservation[]) {
+  return positions.some(row => row.quantity === null) ||
+    unsubmitted.some(row => row.skuId === skuId && row.target.scope === 'location' && row.quantity === null);
 }
 
 export function updateInventorySession(
@@ -63,6 +68,7 @@ export function updateInventorySession(
 
   const chosen = new Set(command.observationIds);
   const observations = existing.observations.filter(row => chosen.has(row.observationId) && !row.confirmed);
+  const unsubmitted = existing.observations.filter(row => !chosen.has(row.observationId) && !row.confirmed);
   if (!observations.length || observations.length !== chosen.size) return { reason: '请勾选尚未提交的观察记录。' };
   const recordedSkuIds = new Set(observations.map(row => row.skuId));
   if ([...command.completeSkuIds, ...command.activateSkuIds].some(skuId => !recordedSkuIds.has(skuId))) {
@@ -92,8 +98,8 @@ export function updateInventorySession(
     const hasDirectTotal = readings.some(row => row.target.scope === 'total' && row.quantity !== null);
     if (hasDirectTotal && command.completeSkuIds.includes(skuId)) return { reason: '同一商品请选择总量实盘或按位置汇总。' };
     for (const observation of readings) {
-      if (observation.quantity === null) continue;
       const fact = factFrom(observation);
+      if (fact.scope === 'total' && fact.quantity === null) continue;
       const prior = fact.scope === 'total' ? total : positions.find(row => sameTarget(row, fact));
       if (prior?.observedAt != null && fact.observedAt! < prior.observedAt) return { reason: '有更晚的库存记录，请重新核对。' };
       if (fact.scope === 'total') {
@@ -109,8 +115,10 @@ export function updateInventorySession(
     const sum = knownPositions.reduce((units, row) => units + row.quantity!, 0);
     const hasNewPosition = readings.some(row => row.target.scope === 'location' && row.quantity !== null);
     if (command.completeSkuIds.includes(skuId)) {
-      if (!hasNewPosition || !positions.length || knownPositions.length !== positions.length) {
-        return { reason: '仍有位置数量未知，请先核对剩余位置。' };
+      if (!hasNewPosition || hasUnresolvedPosition(skuId, positions, unsubmitted)) {
+        const previouslyIgnored = hasNewPosition && hasUnresolvedPosition(skuId, positions.filter(row => row.source === 'inventory'), unsubmitted);
+        return { reason: '仍有位置数量未知。可先提交已核实的位置，补核后再确认总量。',
+          incompleteSkuId: previouslyIgnored ? skuId : undefined };
       }
       const observedAt = Math.max(...knownPositions.map(row => row.observedAt!));
       if (total.observedAt != null && (observedAt < total.observedAt || (sum !== total.quantity && knownPositions.some(row => row.observedAt! < total.observedAt!)))) {
