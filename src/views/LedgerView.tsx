@@ -46,10 +46,13 @@ export function CoverageSection({ facts, allowed = true }: { facts: StoreFacts; 
   if (!allowed) return <section className="demo-card" aria-labelledby="coverage-title">
     <h2 id="coverage-title">数据覆盖</h2>
     <p>本店未授权查看经营汇总。</p>
+    {facts.assetStatus && <p>建档状态 · {facts.assetStatus}</p>}
   </section>;
 
   const { coverage, salesCoverage } = facts;
-  const inventoryCoverage = coverage.total === null ? '全店范围未知' : `${coverage.known}/${coverage.total}`;
+  const inventoryCoverage = coverage.total === null
+    ? coverage.known === 0 ? '全店范围未知' : `已核实${coverage.known}款/总数待确认`
+    : `${coverage.known}/${coverage.total}`;
   const sales = salesCoverage.total === null ? '全店范围未知' : `${salesCoverage.known}/${salesCoverage.total}`;
   return <section className="demo-card demo-stack" aria-labelledby="coverage-title">
     <div className="demo-heading"><h2 id="coverage-title"><ClipboardCheck size={17} /> 数据覆盖</h2></div>
@@ -62,13 +65,13 @@ export function CoverageSection({ facts, allowed = true }: { facts: StoreFacts; 
   </section>;
 }
 
-function Detail({ row, showOperation, showPurchasing, canBack, onBack }: {
-  row: LedgerRow; showOperation: boolean; showPurchasing: boolean; canBack: boolean; onBack: () => void;
+function Detail({ row, showOperation, showPurchasing, onBack, onCount }: {
+  row: LedgerRow; showOperation: boolean; showPurchasing: boolean; onBack: () => void; onCount?: (id: SkuId) => void;
 }) {
   const { product } = row;
   const unit = product.retailUnit;
   return <section className="demo-stack" aria-label="商品档案">
-    {canBack && <div><button type="button" className="demo-button plain compact" onClick={onBack}><ArrowLeft size={15} /> 返回商品列表</button></div>}
+    <div><button type="button" className="demo-button plain compact" onClick={onBack}><ArrowLeft size={15} /> 返回商品列表</button></div>
     <article className="demo-card demo-stack">
       <div className="demo-heading">
         <div><h2>{product.name}</h2><span className="demo-data-id">{product.id}</span></div>
@@ -89,8 +92,10 @@ function Detail({ row, showOperation, showPurchasing, canBack, onBack }: {
         <dl className="demo-data-list">
           <div><dt>有效总库存</dt><dd><FactValue fact={row.total} unit={unit} /><div><FactMeta fact={row.total} /></div></dd></div>
           <div><dt>ERP 账面库存</dt><dd><FactValue fact={row.erp} unit={unit} /><div><FactMeta fact={row.erp} /></div></dd></div>
+          {row.total?.quality === 'verified' && row.total.quantity !== null && row.erp?.quantity != null && <div><dt>账实差异</dt><dd>{formatQuantity(row.total.quantity - row.erp.quantity, unit)}</dd></div>}
           <div><dt>近 28 天销量</dt><dd>{formatQuantity(row.sales28, unit)}</dd></div>
         </dl>
+        {onCount && <div><button type="button" className="demo-button compact" onClick={() => onCount(product.id)}>核对这款商品</button></div>}
       </article>
       <article className="demo-card demo-stack">
         <div className="demo-heading"><h3><MapPin size={16} /> 位置库存</h3></div>
@@ -110,16 +115,18 @@ function Detail({ row, showOperation, showPurchasing, canBack, onBack }: {
   </section>;
 }
 
-export function LedgerView({ facts, mobile = false, showOperation = true, showPurchasing = true }: {
+export function LedgerView({ facts, mobile = false, showOperation = true, showPurchasing = true, initialSkuId, onCount }: {
   facts: StoreFacts; mobile?: boolean; showOperation?: boolean; showPurchasing?: boolean;
+  initialSkuId?: SkuId; onCount?: (id: SkuId) => void;
 }) {
-  const [selection, setSelection] = useState<SkuId | null>(null);
+  const [selection, setSelection] = useState<SkuId | null>(initialSkuId ?? null);
   const selected = facts.rows.find(row => row.product.id === selection);
-  if (selected) return <Detail row={selected} showOperation={showOperation} showPurchasing={showPurchasing} canBack onBack={() => setSelection(null)} />;
+  if (selected) return <Detail row={selected} showOperation={showOperation} showPurchasing={showPurchasing} onBack={() => setSelection(null)} onCount={onCount} />;
 
   return <section className="demo-card demo-stack" aria-labelledby="ledger-title">
     <div className="demo-heading"><h2 id="ledger-title"><Boxes size={17} /> 货盘档案</h2><Badge tone="neutral">{facts.rows.length} 款商品</Badge></div>
-    {!showOperation && <p>本店授权范围包含{showPurchasing ? '采购记录与建档状态' : '建档状态'}。</p>}
+    {!showOperation && <p>本店授权范围包含{[showPurchasing && '采购记录', facts.assetStatus && '建档状态'].filter(Boolean).join('与') || '已获授权的信息'}。</p>}
+    {!showOperation && facts.assetStatus && <div><Badge tone="neutral">{facts.assetStatus}</Badge></div>}
     {facts.rows.length === 0 ? <Empty>暂无商品档案</Empty> : mobile
       ? <ul className="demo-row-list">
         {facts.rows.map(row => <li key={row.product.id}>

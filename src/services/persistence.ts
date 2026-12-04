@@ -1,8 +1,13 @@
 import { parseTime } from '../domain/time';
 import type { BusinessState } from '../domain/types';
 import { createBaseline } from '../fixtures';
+import { refreshAllIssues } from './businessService';
 
 export const storageKey = 'yuehe-retail-demo-v2';
+export function initializeBusinessState(): BusinessState {
+  return refreshAllIssues(createBaseline());
+}
+
 export const legacyStorageKey = 'yuehe-retail-demo-v1';
 export type BusinessStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -44,14 +49,14 @@ export function loadBusinessState(storage: BusinessStorage): LoadedBusinessState
   try {
     const raw = storage.getItem(storageKey);
     const legacyPresent = storage.getItem(legacyStorageKey) !== null;
-    if (raw === null) return { state: createBaseline(), raw, legacyPresent };
+    if (raw === null) return { state: initializeBusinessState(), raw, legacyPresent };
     const state = deserializeState(raw);
-    return state ? { state, raw, legacyPresent } : {
-      state: createBaseline(), raw, legacyPresent,
+    return state ? { state: refreshAllIssues(state), raw, legacyPresent } : {
+      state: initializeBusinessState(), raw, legacyPresent,
       storageError: '本地新版演示数据无法读取。已展示基线，确认重置后可继续操作。',
     };
   } catch {
-    return { state: createBaseline(), raw: null, legacyPresent: false, storageError: '当前环境无法读取本地演示数据。' };
+    return { state: initializeBusinessState(), raw: null, legacyPresent: false, storageError: '当前环境无法读取本地演示数据。' };
   }
 }
 

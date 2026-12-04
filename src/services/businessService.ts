@@ -1,8 +1,10 @@
+import { recomputeIssues } from '../domain/diagnosis';
+import { applyInventoryCommand, type InventoryCommand } from '../domain/inventory';
 import { currentSellable, usableFact } from '../domain/storeLedger';
 import { businessDate, parseTime } from '../domain/time';
 import type { Actor, BusinessEvent, BusinessState, SkuId, StoreId } from '../domain/types';
 
-export type BusinessCommand =
+export type BusinessCommand = InventoryCommand
   | { type: 'advance_clock'; id: string; targetTime: string }
   | { type: 'record_sale'; id: string; storeId: StoreId; skuId: SkuId; saleId: string; units: number; occurredAt: string };
 
@@ -40,16 +42,30 @@ function businessEvent(
   };
 }
 
+export function refreshAllIssues(state: BusinessState): BusinessState {
+  return Object.values(state.stores).reduce((current, { store }) => recomputeIssues(current, store.id), state);
+}
+
 export function executeCommand(state: BusinessState, command: BusinessCommand): CommandResult {
   if (!command.id.trim()) return fail(state, '缺少操作编号。');
   if (state.commandIds.includes(command.id)) return duplicate(state);
 
   switch (command.type) {
+    case 'start_inventory':
+    case 'save_observations':
+    case 'confirm_inventory': {
+      const result = applyInventoryCommand(state, command);
+      if ('error' in result) return fail(state, result.error);
+      const event = businessEvent(state, command, result.eventType, state.clock.now, result.details, [command.sessionId], 'owner');
+      const next = { ...state, stores: { ...state.stores, [command.storeId]: result.data } };
+      return success(command.type === 'confirm_inventory' ? recomputeIssues(next, command.storeId) : next, event);
+    }
     case 'advance_clock': {
       const time = parseTime(command.targetTime);
       if (!time || Date.parse(time) <= Date.parse(state.clock.now)) return fail(state, '请选择当前模拟时间之后的时间。');
-      const event = businessEvent(state, command, 'clock_advanced', time, { from: state.clock.now, to: time }, []);
-      return success({ ...state, clock: { ...state.clock, now: time } }, event);
+      const next = { ...state, clock: { ...state.clock, now: time } };
+      const event = businessEvent(next, command, 'clock_advanced', time, { from: state.clock.now, to: time }, []);
+      return success(refreshAllIssues(next), event);
     }
     case 'record_sale': {
       const data = state.stores[command.storeId];
@@ -75,7 +91,7 @@ export function executeCommand(state: BusinessState, command: BusinessCommand): 
       const positions = Object.fromEntries(Object.entries(ledger.positions).flatMap(([id, fact]) => fact ? [[id, {
         ...fact, quality: fact.quantity === null ? fact.quality : 'stale', updatedAt: state.clock.now, eventId: event.id, version,
       }]] : []));
-      return success({
+      const next = {
         ...state, stores: {
           ...state.stores, [command.storeId]: {
             ...data, ledgerVersion: version,
@@ -90,7 +106,8 @@ export function executeCommand(state: BusinessState, command: BusinessCommand): 
             }],
           },
         },
-      }, event);
+      } satisfies BusinessState;
+      return success(recomputeIssues(next, command.storeId), event);
     }
   }
 }

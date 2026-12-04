@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBaseline } from './fixtures';
 import { executeCommand, type BusinessCommand, type CommandResult } from './services/businessService';
-import { loadBusinessState, persistBusinessState } from './services/persistence';
+import { initializeBusinessState, loadBusinessState, persistBusinessState } from './services/persistence';
 import DemoApp from './views/DemoApp';
 import './style.css';
 
@@ -10,7 +9,7 @@ function readLocalState() {
   try {
     return loadBusinessState(window.localStorage);
   } catch {
-    return { state: createBaseline(), raw: null, legacyPresent: false, storageError: '当前环境无法读取本地演示数据。' };
+    return { state: initializeBusinessState(), raw: null, legacyPresent: false, storageError: '当前环境无法读取本地演示数据。' };
   }
 }
 
@@ -42,7 +41,7 @@ function App() {
     return message ? { ok: false, state: current.state, error: message } : result;
   }
 
-  return <DemoApp state={state} run={run} onReset={() => commit(createBaseline())}
+  return <DemoApp state={state} run={run} onReset={() => commit(initializeBusinessState())}
     legacyPresent={initial.legacyPresent} storageError={storageError} />;
 }
 

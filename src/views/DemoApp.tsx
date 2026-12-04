@@ -3,16 +3,19 @@ import {
   Archive, Boxes, BrainCircuit, Building2, Clock3, Download, House, Monitor, RotateCcw, Smartphone, Store, UserRound,
   type LucideIcon,
 } from 'lucide-react';
-import type { BusinessState, StoreId } from '../domain/types';
+import type { BusinessState, Issue, SkuId, StoreId } from '../domain/types';
 import { addDays, formatClock } from '../domain/time';
 import type { BusinessCommand, CommandResult } from '../services/businessService';
 import { selectOperatorFacts, selectStoreFacts } from '../selectors/business';
+import { DiagnosisView, Priorities } from './DiagnosisView';
+import { InventoryView, type InventoryTarget } from './InventoryView';
 import { CoverageSection, LedgerView, type StoreFacts } from './LedgerView';
+import { SpacesView } from './SpacesView';
 import { Alert, Badge, Empty, RowButton } from './shared';
 import './demo.css';
 
 type View = 'mobile' | 'engine' | 'admin';
-type Page = 'overview' | 'ledger' | 'profile';
+type Page = 'overview' | 'ledger' | 'profile' | 'inventory' | 'diagnosis' | 'spaces';
 type PageLink = { id: Page; label: string; icon: LucideIcon };
 
 const views = [
@@ -29,6 +32,7 @@ const menu: Record<View, PageLink[]> = {
   engine: [
     { id: 'overview', label: '运行总览', icon: House },
     { id: 'ledger', label: '数据与货盘', icon: Boxes },
+    { id: 'diagnosis', label: '经营诊断', icon: BrainCircuit },
   ],
   admin: [
     { id: 'overview', label: '运营总览', icon: House },
@@ -56,6 +60,7 @@ function Profile({ facts, view }: { facts: StoreFacts; view: View }) {
         <div><dt>区域 / 业态</dt><dd>{store.region} / {store.format}</dd></div>
         <div><dt>经营面积</dt><dd>{store.areaM2} m²</dd></div>
         <div><dt>营业时间</dt><dd>{store.businessHours}</dd></div>
+        {facts.assetStatus && <div><dt>建档状态</dt><dd>{facts.assetStatus}</dd></div>}
         {view !== 'admin' && <div><dt>数据来源</dt><dd>{store.dataSources.join('、') || '暂无数据来源'}</dd></div>}
       </dl>
     </section>}
@@ -85,6 +90,9 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const [selectedStore, setSelectedStore] = useState<StoreId | undefined>(stores[0]?.id);
   const [view, setView] = useState<View>('mobile');
   const [page, setPage] = useState<Page>('overview');
+  const [inventoryTarget, setInventoryTarget] = useState<InventoryTarget>();
+  const [issueId, setIssueId] = useState<string>();
+  const [productId, setProductId] = useState<SkuId>();
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
   const resetDialog = useRef<HTMLDialogElement>(null);
   const store = stores.find(row => row.id === selectedStore) ?? stores[0];
@@ -92,7 +100,27 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   const isMobile = view === 'mobile';
   const viewInfo = views.find(item => item.id === view)!;
   const ViewIcon = viewInfo.icon;
-  const pageTitle = menu[view].find(item => item.id === page)?.label ?? menu[view][0].label;
+  const selectedPage = page === 'inventory' || page === 'spaces' || (isMobile && page === 'diagnosis') ? 'ledger' : page;
+  const pageTitle = menu[view].find(item => item.id === page)?.label ?? (page === 'spaces' ? '空间档案' : menu[view][0].label);
+
+  const navigate = (next: Page) => {
+    setInventoryTarget(undefined);
+    setIssueId(undefined);
+    setProductId(undefined);
+    setPage(next);
+  };
+  const openInventory = (target?: InventoryTarget) => {
+    setInventoryTarget(target);
+    setPage('inventory');
+  };
+  const openIssue = (issue: Issue) => {
+    setIssueId(issue.id);
+    setPage('diagnosis');
+  };
+  const openProduct = (id: SkuId) => {
+    setProductId(id);
+    setPage('ledger');
+  };
 
   const advance = () => {
     const targetTime = addDays(state.clock.now, 1);
@@ -101,11 +129,14 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   };
   const changeView = (next: View) => {
     setView(next);
-    setPage('overview');
+    navigate('overview');
     setNotice(null);
   };
   const changeStore = (next: StoreId) => {
     setSelectedStore(next);
+    setInventoryTarget(undefined);
+    setIssueId(undefined);
+    setProductId(undefined);
     setNotice(null);
   };
   const reset = () => {
@@ -118,23 +149,37 @@ export default function DemoApp({ state, run, onReset, legacyPresent, storageErr
   };
 
   const navigation = <nav className={isMobile ? 'demo-phone-nav' : ''} aria-label={isMobile ? '门店导航' : '工作台导航'}>
-    {menu[view].map(({ id, label, icon: Icon }) => <button key={id} type="button" className="demo-tab" aria-pressed={page === id} onClick={() => setPage(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
+    {menu[view].map(({ id, label, icon: Icon }) => <button key={id} type="button" className="demo-tab" aria-pressed={selectedPage === id} onClick={() => navigate(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
   </nav>;
   const content = !facts ? <Empty>{view === 'admin' ? '该门店未开放资产查看授权。' : '没有可用的门店档案。'}</Empty>
-    : page === 'ledger' ? <LedgerView
-      key={`${view}:${store?.id}`} facts={facts} mobile={isMobile}
+    : page === 'ledger' ? <div className="demo-stack">
+      {view !== 'admin' && <div className="demo-actions">
+        {isMobile && <button type="button" className="demo-button compact" onClick={() => openInventory()}>智能盘点</button>}
+        <button type="button" className="demo-button compact" onClick={() => navigate('spaces')}>空间档案</button>
+        {isMobile && <button type="button" className="demo-button compact" onClick={() => navigate('diagnosis')}>经营诊断</button>}
+      </div>}
+      <LedgerView key={`${view}:${store?.id}:${productId ?? ''}`} facts={facts} mobile={isMobile} initialSkuId={productId}
+      onCount={isMobile ? skuId => openInventory({ skuId }) : undefined}
       showOperation={view !== 'admin' || facts.store.authorization.operationDetail}
-      showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} />
+      showPurchasing={view !== 'admin' || facts.store.authorization.purchasing} /></div>
+    : page === 'spaces' ? <SpacesView key={facts.store.id} facts={facts} onProduct={openProduct}
+      onCount={isMobile ? locationId => openInventory({ locationId }) : undefined} />
+    : page === 'inventory' ? <InventoryView state={state} facts={facts} run={run} initialTarget={inventoryTarget} />
+    : page === 'diagnosis' ? <DiagnosisView key={`${view}:${facts.store.id}:${issueId ?? ''}`} state={state} facts={facts} mobile={isMobile}
+      initialIssueId={issueId} onCount={skuId => openInventory({ skuId })} />
     : page === 'profile' ? <Profile facts={facts} view={view} />
     : <div className="demo-stack">
       {isMobile && <section className="demo-card demo-hero">
         <h1>今日经营</h1>
         <p>{facts.store.region} · {facts.store.format}</p>
       </section>}
+      {isMobile && <Priorities state={state} facts={facts} openIssue={openIssue} onCount={issue => openInventory({ skuId: issue.skuId })} />}
       <CoverageSection facts={facts} allowed={view !== 'admin' || facts.store.authorization.operationSummary} />
       <section className="demo-card demo-stack">
         <h2>{isMobile ? '经营工具' : '门店档案入口'}</h2>
-        <RowButton title={view === 'admin' ? '查看门店资产' : '查看货盘档案'} detail="商品、库存和在途" onClick={() => setPage('ledger')} />
+        <RowButton title={view === 'admin' ? '查看门店资产' : '查看货盘档案'} detail="商品、库存和在途" onClick={() => navigate('ledger')} />
+        {isMobile && <RowButton title="经营诊断" detail="按重点、区域或全店查看" onClick={() => navigate('diagnosis')} />}
+        {isMobile && <RowButton title="智能盘点" detail="选择商品与区域" onClick={() => openInventory()} />}
       </section>
     </div>;
 

@@ -68,7 +68,7 @@ function createStoreProfiles(): Store[] {
   ];
 }
 
-function createLocationProfiles(): Location[] {
+export function createLocationProfiles(): Location[] {
   return [
     { id: 'LOC-001', name: '常温饮料区', type: 'display' },
     { id: 'LOC-002', name: '零食区', type: 'display' },

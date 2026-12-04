@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const origin = 'http://127.0.0.1:4199';
+const port = Number(process.env.PLAYWRIGHT_TEST_PORT ?? 4199);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid Playwright test server port.');
+const origin = `http://127.0.0.1:${port}`;
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
 
 export default defineConfig({
@@ -11,7 +13,7 @@ export default defineConfig({
     launchOptions: executablePath ? { executablePath } : {},
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4199 --strictPort',
+    command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: origin,
     reuseExistingServer: false,
   },

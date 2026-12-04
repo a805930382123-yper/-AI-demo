@@ -146,6 +146,7 @@ export interface InventorySession {
   targetIds: SkuId[];
   locationId?: LocationId;
   observations: InventoryObservation[];
+  completeSkuIds?: SkuId[];
   status: 'draft' | 'partial' | 'confirmed';
   startedAt: string;
   confirmedAt?: string;

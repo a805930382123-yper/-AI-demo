@@ -47,3 +47,8 @@ export function RowButton({ title, detail, right, onClick }: {
     {right}<ChevronRight size={15} aria-hidden="true" />
   </button>;
 }
+
+export function newCommandId(action: string): string {
+  const id = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  return `${action}:${id}`;
+}

@@ -166,3 +166,20 @@ svg { flex-shrink: 0; }
 }
 .demo-ledger-value { display: grid; justify-items: end; gap: 2px; }
 .demo-ledger-value strong { font-size: 13px; }
+.demo-inline { display: inline-flex; align-items: center; gap: 5px; }
+.demo-disclosure { padding: 8px 9px; border: 1px solid var(--demo-line); border-radius: 8px; }
+.demo-disclosure.demo-card { padding: 11px 13px; }
+.demo-disclosure summary { color: var(--demo-green); font-size: 13px; font-weight: 700; cursor: pointer; }
+.demo-disclosure summary svg { display: inline; margin-right: 3px; vertical-align: middle; }
+.demo-disclosure[open] > summary { margin-bottom: 9px; }
+.demo-check-list { display: grid; margin: 0; padding: 6px 9px 9px; gap: 5px; border: 1px solid var(--demo-line); border-radius: 8px; }
+.demo-check-list legend { padding-inline: 5px; color: var(--demo-secondary); font-size: 12px; font-weight: 700; }
+.demo-check-list label { display: flex; gap: 7px; align-items: center; min-height: 29px; font-size: 13px; }
+.demo-check-list input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--demo-green); }
+.demo-plain-list { font-size: 13px; }
+.demo-plain-list > li { padding: 5px 0; border-bottom: 1px solid var(--demo-line); }
+.demo-plain-list > li:last-child { border-bottom: 0; }
+.demo-inline-form, .demo-count-input { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; }
+.demo-inline-form > label, .demo-count-input > label { flex: 1 1 120px; }
+.demo-count-input > .demo-button { min-height: 36px; }
+.demo-priority { gap: 4px; }
