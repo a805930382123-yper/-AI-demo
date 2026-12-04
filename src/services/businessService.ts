@@ -1,16 +1,63 @@
 import type { BusinessState } from '../domain/businessState';
-import type { BusinessEvent, Command } from '../domain/events';
+import type { BusinessEvent, Command, FulfillmentCommand, PendingEvent } from '../domain/events';
 import type { SkuId } from '../domain/types';
 import { changeDecision, refreshDecisionState } from '../domain/decisionCommands.ts';
 import { refreshIssues } from '../domain/diagnosis.ts';
+import { changeFulfillment, isOpenOrder, remainingUnits } from '../domain/fulfillment.ts';
 import { updateInventorySession } from '../domain/inventory.ts';
+import { recordVerificationResult, startInventoryTask } from '../domain/taskWorkflow.ts';
 import { locationOptions } from '../fixtures/locations.ts';
+import { prepareWaterHoliday, waterHolidayScenario } from '../fixtures/simulation.ts';
 
 const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
 
 type CommandResult =
-  | { status: 'applied'; state: BusinessState; events: [BusinessEvent] }
+  | { status: 'applied'; state: BusinessState; events: BusinessEvent[] }
   | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string; incompleteSkuId?: SkuId };
+
+function appendEvent(state: BusinessState, event: BusinessEvent): BusinessState {
+  return { ...state, clock: { ...state.clock, processedEventIds: [...state.clock.processedEventIds, event.eventId] }, events: [...state.events, event] };
+}
+
+function applyFulfillment(state: BusinessState, command: FulfillmentCommand, eventId: string, correlationId: string, actor: 'simulation' | 'owner'):
+  { reason: string } | { event: BusinessEvent; state: BusinessState } {
+  const { storeId } = command;
+  const ledger = state.stores.find(row => row.store.storeId === storeId);
+  if (!ledger) return { reason: '请选择样板门店。' };
+  const changed = changeFulfillment(ledger, state, command, eventId);
+  if ('reason' in changed) return changed;
+  const now = state.clock.now;
+  const fresh = refreshDecisionState(refreshIssues(changed.ledger, state.products, now), state);
+  const event: BusinessEvent = { eventId, correlationId, occurredAt: now, recordedAt: now, actor, storeId,
+    type: 'fulfillment-recorded', entityRefs: [storeId, ...changed.resultIds], payload: { ...command, resultIds: changed.resultIds } };
+  return { event, state: appendEvent({ ...state, stores: state.stores.map(row => row === ledger ? fresh : row) }, event) };
+}
+
+function runScheduledEvent(state: BusinessState, scheduled: PendingEvent, correlationId: string): BusinessState {
+  const { storeId, eventId } = scheduled;
+  const skip = (reason: string) => appendEvent(state, { eventId, storeId, correlationId, actor: 'simulation',
+    occurredAt: scheduled.dueAt, recordedAt: state.clock.now, entityRefs: scheduled.entityRefs,
+    type: 'scheduled-event-skipped', payload: { scheduledType: scheduled.type, reason } });
+  if (scheduled.type === 'sale') {
+    const sale = applyFulfillment(state, { type: 'record-sale', skuId: scheduled.skuId, units: scheduled.units, saleId: eventId, storeId }, eventId, correlationId, 'simulation');
+    return 'reason' in sale ? skip(sale.reason) : sale.state;
+  }
+  const order = state.stores.find(row => row.store.storeId === storeId)?.orders.find(row => row.orderId === scheduled.orderId);
+  const line = order?.lines.find(row => row.skuId === scheduled.skuId);
+  if (!order || !line || !isOpenOrder(order) || order.status === 'exception' || remainingUnits(line) <= 0 || order.expectedAt > scheduled.dueAt) {
+    return skip('订单不存在、已结清、仍缺货待补或尚未到送达时间。');
+  }
+  if (line.trial && !state.stores.find(row => row.store.storeId === storeId)?.tasks.some(task =>
+    task.type === 'trial' && task.status === 'waiting' && task.payload.orderId === order.orderId && task.payload.skuId === line.skuId)) {
+    return skip('试卖订单尚未确认。');
+  }
+  const ready = order.status === 'confirmed' ? applyFulfillment(state, { type: 'start-delivery', storeId, orderId: order.orderId },
+    eventId + '/delivery', correlationId, 'simulation') : { state };
+  if ('reason' in ready) return skip(ready.reason);
+  const receipt = applyFulfillment(ready.state, { type: 'record-receipt', storeId, orderId: order.orderId, receiptId: eventId,
+    lines: [{ skuId: line.skuId, units: Math.min(scheduled.maxUnits, remainingUnits(line)) }] }, eventId, correlationId, 'simulation');
+  return 'reason' in receipt ? skip(receipt.reason) : receipt.state;
+}
 
 export function dispatchCommand(state: BusinessState, command: Command): CommandResult {
   const eventId = 'event-' + command.commandId;
@@ -23,11 +70,7 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
 
   const addEvent = (next: BusinessState, event: BusinessEvent): CommandResult => ({
     status: 'applied',
-    state: {
-      ...next,
-      clock: { ...next.clock, processedEventIds: [...state.clock.processedEventIds, eventId] },
-      events: [...state.events, event],
-    },
+    state: appendEvent(next, event),
     events: [event],
   });
   const now = state.clock.now;
@@ -39,10 +82,27 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       if (!Number.isSafeInteger(targetTime) || targetTime <= now || targetTime > lastSimulationTime) {
         return { status: 'rejected', state, events: [], reason: '请选择有效且晚于当前时间的模拟日期。' };
       }
-      const advanced = { ...state, clock: { ...state.clock, now: targetTime } };
-      return addEvent({ ...advanced, stores: state.stores.map(ledger => refreshDecisionState(refreshIssues(ledger, state.products, targetTime), advanced)) }, {
+      const due = state.clock.pendingEvents.filter(row => row.dueAt <= targetTime).sort((a, b) => a.dueAt - b.dueAt || a.eventId.localeCompare(b.eventId));
+      let advanced = { ...state, clock: { ...state.clock, pendingEvents: state.clock.pendingEvents.filter(row => row.dueAt > targetTime) } };
+      for (const row of due) {
+        if (advanced.clock.processedEventIds.includes(row.eventId)) continue;
+        advanced = runScheduledEvent({ ...advanced, clock: { ...advanced.clock, now: Math.max(row.dueAt, advanced.clock.now) } }, row, command.commandId);
+      }
+      advanced = { ...advanced, clock: { ...advanced.clock, now: targetTime } };
+      const stateWithEvents = appendEvent({ ...advanced, stores: advanced.stores.map(ledger => refreshDecisionState(refreshIssues(ledger, state.products, targetTime), advanced)) }, {
         ...metadata, type: 'clock-advanced', actor: 'simulation', occurredAt: targetTime, recordedAt: targetTime,
         entityRefs: [state.clock.scenarioId], payload: { from: now, to: targetTime },
+      });
+      return { status: 'applied', state: stateWithEvents, events: stateWithEvents.events.slice(state.events.length) };
+    }
+    case 'schedule-s05': {
+      const ledger = state.stores.find(row => row.store.storeId === command.storeId);
+      if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
+      const pending = prepareWaterHoliday(state, ledger);
+      if (typeof pending === 'string') return { status: 'rejected', state, events: [], reason: pending };
+      return addEvent({ ...state, clock: { ...state.clock, scenarioId: waterHolidayScenario, pendingEvents: [...state.clock.pendingEvents, ...pending] } }, {
+        ...metadata, type: 'simulation-scheduled', actor: 'simulation', storeId: command.storeId, occurredAt: now, entityRefs: [waterHolidayScenario],
+        payload: { scenarioId: waterHolidayScenario, scheduledEventIds: pending.map(row => row.eventId) },
       });
     }
     case 'sync-book-stock': {
@@ -77,12 +137,25 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
       if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
       const update = updateInventorySession(ledger, command, state.products, locationOptions(ledger), now, eventId);
       if ('reason' in update) return { status: 'rejected', state, events: [], reason: update.reason, incompleteSkuId: update.incompleteSkuId };
-      const next = update.confirmation ? refreshDecisionState(refreshIssues(update.ledger, state.products, now), state) : update.ledger;
+      const next = update.confirmation ? refreshDecisionState(refreshIssues(recordVerificationResult(update.ledger, sessionId, eventId), state.products, now), state)
+        : command.type === 'start-inventory' ? startInventoryTask(update.ledger, update.ledger.sessions.at(-1)!, eventId, now) : update.ledger;
       const header = { ...metadata, storeId, actor: 'owner' as const, occurredAt: now, entityRefs: [storeId, sessionId] };
       const event: BusinessEvent = update.confirmation ? {
         ...header, type: 'inventory-confirmed', payload: { ...update.confirmation, sessionId, ledgerVersion: next.ledgerVersion },
       } : { ...header, type: command.type === 'start-inventory' ? 'inventory-started' : 'inventory-draft-saved', payload: { sessionId } };
       return addEvent({ ...state, stores: state.stores.map(row => row === ledger ? next : row) }, event);
+    }
+    case 'start-delivery':
+    case 'record-receipt':
+    case 'schedule-redelivery':
+    case 'cancel-order-lines':
+    case 'start-task':
+    case 'complete-task':
+    case 'record-task-feedback':
+    case 'record-sale': {
+      const result = applyFulfillment(state, command, eventId, command.commandId, 'owner');
+      if ('reason' in result) return { status: 'rejected', state, events: [], reason: result.reason };
+      return { status: 'applied', state: result.state, events: [result.event] };
     }
     default: {
       const { storeId } = command;

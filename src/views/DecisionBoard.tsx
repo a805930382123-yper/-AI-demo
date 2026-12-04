@@ -149,7 +149,7 @@ function ForecastSettings({ ledger, execute }: { ledger: StoreLedger; execute?: 
   </div> : <p className="fact-empty">模拟天气 {weatherLabels[ledger.weather]} · 采购周期预算 {budgetCents === null ? '待确认' : currency(budgetCents)}</p>;
 }
 
-function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand }) {
+export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand }) {
   return <section aria-label="采购清单">
     {!ledger.carts.length && <p className="fact-empty">暂无采购草稿。从经营建议加入商品后可核对数量和金额。</p>}
     {[...ledger.carts].reverse().map(cart => {

@@ -85,8 +85,8 @@ test('S02 is verification-only at first, then calculates 24 daily, 0 packs and s
   assert.equal(shelf.payload.fromLocationId, 'LOC-005');
   assert.equal(shelf.payload.toLocationId, 'LOC-001');
   flow.action({ type: 'decide-recommendation', storeId: B, recommendationId: shelf.recommendationId, revision: shelf.revision, choice: 'accept' });
-  assert.equal(flow.ledger().tasks[0].type, 'shelf-transfer');
-  assert.equal(flow.ledger().tasks[0].payload.units, 12);
+  const task = flow.ledger().tasks.find(row => row.type === 'shelf-transfer');
+  assert.equal(task?.payload.units, 12);
   assert.equal(flow.ledger().inventory.find(row => row.skuId === TEA)?.positions.find(row => row.scope === 'location' && row.locationId === 'LOC-001')?.quantity, 0);
 });
 

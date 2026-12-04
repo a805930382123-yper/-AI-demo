@@ -1,0 +1,200 @@
+import { useState } from 'react';
+import { dayMs } from '../domain/dates';
+import type { BusinessEvent } from '../domain/events';
+import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
+import type { Order, Product, SkuId, StoreLedger, Task } from '../domain/types';
+import { formatSimulationTime } from '../selectors/storeFacts';
+import { CartPanel } from './DecisionBoard';
+import type { ExecuteCommand } from './InventoryWorkbench';
+import './task-center.css';
+
+const tabs = { suggestions: '待确认建议', purchase: '采购与订单', shop: '店内任务', verification: '库存核验', activity: '活动与试卖', followup: '跟进复核', history: '执行历史' };
+const orderLabels: Record<Order['status'], string> = { confirmed: '已确认', shipping: '配送中', partial: '部分收货', completed: '已结清', cancelled: '已取消', exception: '缺货待补' };
+const taskLabels: Record<Task['status'], string> = { pending: '待执行', working: '进行中', completed: '已完成', waiting: '等待前置条件', failed: '失败', cancelled: '已取消' };
+const taskNames: Record<string, string> = { purchase: '采购确认', verification: '库存核验', 'shelf-transfer': '从后仓补架', 'pause-review': '暂停进货复核',
+  trial: '新品试卖', expiry: '临期核对', quarantine: '过期商品隔离' };
+const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
+const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
+
+export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false }: {
+  ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; now: number;
+  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean;
+}) {
+  const [tab, setTab] = useState<keyof typeof tabs>(limited ? 'purchase' : 'suggestions');
+  const { tasks, store } = ledger;
+  const inScope = (task: Task) => !limited || task.type === 'purchase';
+  const subset = tasks.filter(task => inScope(task) &&
+    (tab === 'history' ? isDone(task) : tab === 'purchase' ? task.type === 'purchase' && !isDone(task) :
+      tab === 'shop' ? task.type === 'shelf-transfer' && !isDone(task) : tab === 'verification' ? task.type === 'verification' && !isDone(task) :
+        tab === 'activity' ? ['trial', 'expiry', 'quarantine'].includes(task.type) && !isDone(task) :
+          tab === 'followup' ? task.type === 'pause-review' && !isDone(task) : false));
+  const suggestions = ledger.recommendations.filter(rec => rec.status === 'pending');
+  const timeline = events.filter(event => 'storeId' in event && event.storeId === store.storeId && (!limited ||
+    event.type === 'fulfillment-recorded' && ['start-delivery', 'record-receipt', 'schedule-redelivery', 'cancel-order-lines'].includes(event.payload.type)));
+  return <section aria-label="统一任务中心">
+    <div className="fact-overview"><h2>任务中心</h2></div>
+    <div className="r2-tabs" aria-label="任务分类">
+      {(Object.entries(tabs) as [keyof typeof tabs, string][]).filter(([key]) => !limited || key === 'purchase' || key === 'history')
+        .map(([key, label]) => <button type="button" className="button secondary small" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}
+    </div>
+    <h3 className="r4-section-title">{tabs[tab]}</h3>
+    {tab === 'suggestions' && <>
+      <p className="fact-empty">待确认建议 {suggestions.length} 条。确认后可在对应栏目执行。</p>
+      {onSuggestions && <button className="button primary small" onClick={onSuggestions}>查看经营建议</button>}
+      {suggestions.map(rec => <p className="r4-simple" key={rec.recommendationId}>{rec.title}</p>)}
+    </>}
+    {tab === 'purchase' && <>
+      {ledger.orders.length === 0 && <p className="fact-empty">暂无已确认订单。</p>}
+      {[...ledger.orders].reverse().map(order => <OrderCard order={order} ledger={ledger} products={products} key={order.orderId} now={now} execute={execute} />)}
+      <details className="r4-panel"><summary>确认或查看采购草稿</summary><CartPanel ledger={ledger} products={products} execute={execute} /></details>
+    </>}
+    {tab === 'shop' && execute && <SaleForm ledger={ledger} products={products} execute={execute} />}
+    {tab !== 'suggestions' && subset.length === 0 && <p className="fact-empty">当前栏目没有{tab === 'history' ? '已结束' : '待处理'}任务。</p>}
+    {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify} />)}
+    {tab === 'history' && <>
+      <details className="r4-panel"><summary>收货记录</summary>
+        {!ledger.receipts.length && <p>暂无收货。</p>}
+        {[...ledger.receipts].reverse().map(receipt => <div className="r4-simple" key={receipt.receiptId}>
+          <strong>{formatSimulationTime(receipt.receivedAt)} · {receipt.receiptId}</strong><small>订单 {receipt.orderId}</small>
+          {receipt.lines.map(line => <p key={line.skuId}>{products.find(row => row.skuId === line.skuId)?.name} · 实收 {line.units}</p>)}
+        </div>)}
+      </details>
+      <details className="r4-panel"><summary>业务事件记录</summary>
+        {timeline.length === 0 && <p>暂无业务事件。</p>}
+        {[...timeline].reverse().map(event => <div className="r4-simple" key={event.eventId}>
+          <strong>{formatSimulationTime(event.occurredAt)} · {eventName(event)}</strong>
+          <small>{event.entityRefs.join(' · ')}</small>
+          {event.type === 'scheduled-event-skipped' && <p>{event.payload.reason}</p>}
+        </div>)}
+      </details>
+    </>}
+  </section>;
+}
+
+function eventName(event: BusinessEvent) {
+  if (event.type === 'fulfillment-recorded') return {
+    'start-delivery': '开始配送', 'record-receipt': '登记收货或缺货', 'schedule-redelivery': '安排补送', 'cancel-order-lines': '取消未收数量',
+    'start-task': '开始任务', 'complete-task': '完成任务', 'record-task-feedback': '记录店主反馈', 'record-sale': '登记模拟销售',
+  }[event.payload.type];
+  if (event.type === 'scheduled-event-skipped') return '模拟事件条件未满足';
+  if (event.type === 'simulation-scheduled') return '安排模拟履约';
+  const labels = {
+    'inventory-started': '开始盘点', 'inventory-draft-saved': '保存盘点草稿', 'inventory-confirmed': '确认盘点',
+    'book-stock-synced': '同步账面库存', 'decision-recorded': '经营决策', 'clock-advanced': '推进模拟时间',
+  };
+  return labels[event.type];
+}
+
+function OrderCard({ order, ledger, products, now, execute }: {
+  order: Order; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand;
+}) {
+  const [quantities, setQuantities] = useState<Partial<Record<SkuId, string>>>({});
+  const [shortage, setShortage] = useState('');
+  const [redelivery, setRedelivery] = useState('1');
+  const storeId = ledger.store.storeId;
+  const orderId = order.orderId;
+  const lines = order.lines.flatMap(line => {
+    const units = Number(quantities[line.skuId]);
+    return units > 0 ? [{ skuId: line.skuId, units }] : [];
+  });
+  const invalid = order.lines.some(line => {
+    const units = Number(quantities[line.skuId] ?? '');
+    return !Number.isSafeInteger(units) || units < 0 || units > remainingUnits(line);
+  });
+  return <details className="r4-panel" data-order-id={orderId} data-order-status={order.status}>
+    <summary><strong>{order.channel === 'external' ? '外采' : '模拟平台'}订单 · {orderLabels[order.status]}</strong>
+      <span>未收 {order.lines.reduce((units, line) => units + remainingUnits(line), 0)}</span></summary>
+    <small>订单编号 {orderId}</small>
+    <p>预计到货 {formatSimulationTime(order.expectedAt)}</p>
+    {order.shortageNote && <p className="r3-warning">缺货说明 {order.shortageNote}</p>}
+    {order.lines.map(line => {
+      const product = products.find(row => row.skuId === line.skuId)!;
+      return <div className="r4-simple" key={line.skuId}>
+        <strong>{product.name}</strong>
+        <p>下单 {line.units} · 已收 {line.receivedUnits} · 已取消 {line.cancelledUnits} · 未收 {remainingUnits(line)} {product.retailUnit}</p>
+        {execute && isOpenOrder(order) && remainingUnits(line) > 0 &&
+          <label className="r2-field">{product.name}本次数量（{product.retailUnit}）<input type="number" min="0" max={remainingUnits(line)} step="1"
+            value={quantities[line.skuId] ?? ''} onChange={event => setQuantities({ ...quantities, [line.skuId]: event.target.value })} /></label>}
+      </div>;
+    })}
+    {execute && isOpenOrder(order) && <>
+      {invalid && <p role="alert" className="r3-warning">本次数量需为不超过未收数量的非负整数。</p>}
+      {order.status === 'confirmed' ?
+        <button className="button primary small" onClick={() => execute({ type: 'start-delivery', storeId, orderId, commandId: nextId() })}>开始配送</button> :
+        <>
+          <label className="r2-field">缺货说明（选填）<input value={shortage} maxLength={400} onChange={event => setShortage(event.target.value)} /></label>
+          <button className="button primary small" disabled={invalid || (!lines.length && !shortage.trim())} onClick={() => {
+            const id = nextId();
+            if (execute({ type: 'record-receipt', storeId, orderId, receiptId: 'receipt-' + id, lines, shortageNote: shortage, commandId: id })) {
+              setQuantities({}); setShortage('');
+            }
+          }}>确认本次收货或缺货</button>
+        </>}
+      <div className="r2-tabs">
+        <button className="button subtle small" disabled={invalid || !lines.length} onClick={() => {
+          if (execute({ type: 'cancel-order-lines', storeId, orderId, lines, commandId: nextId() })) setQuantities({});
+        }}>取消本次数量</button>
+      </div>
+      {(order.status === 'partial' || order.status === 'exception') && <div className="r2-tabs">
+        <label className="r2-field">补送等待天数<input type="number" min="1" max="30" value={redelivery}
+          onChange={event => setRedelivery(event.target.value)} /></label>
+        <button className="button secondary small" disabled={!Number.isSafeInteger(Number(redelivery)) || Number(redelivery) < 1 ||
+          Number(redelivery) > 30} onClick={() => execute({ type: 'schedule-redelivery', storeId, orderId, expectedAt: now + Number(redelivery) * dayMs,
+          commandId: nextId() })}>安排补送</button>
+      </div>}
+    </>}
+  </details>;
+}
+
+function TaskCard({ task, ledger, products, now, execute, onVerify }: {
+  task: Task; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void;
+}) {
+  const [note, setNote] = useState('');
+  const product = products.find(row => row.skuId === task.payload.skuId);
+  const { taskId, storeId } = task;
+  const trialLine = ledger.orders.find(order => order.orderId === task.payload.orderId)?.lines.find(line => line.skuId === product?.skuId);
+  const canStartTrial = trialLine && trialLine.receivedUnits > 0 && remainingUnits(trialLine) === 0;
+  const due = task.type === 'trial' || task.type === 'pause-review';
+  const active = task.status === 'pending' || task.status === 'working';
+  const action = (type: 'start-task' | 'complete-task') => execute?.({ type, storeId, taskId, commandId: nextId() });
+  return <details className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type}>
+    <summary><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span>{taskLabels[task.status]}</span></summary>
+    <small>任务编号 {taskId}</small>
+    <p>计划时间 {formatSimulationTime(task.dueAt)}</p>
+    {task.type === 'shelf-transfer' && <p>从{ledger.locations.find(row => row.locationId === task.payload.fromLocationId)?.name}移至{ledger.locations.find(row => row.locationId === task.payload.toLocationId)?.name} · {task.payload.units} {product?.retailUnit}</p>}
+    {task.type === 'purchase' && <p>随关联订单更新状态。</p>}
+    {task.type === 'verification' && product && onVerify && !isDone(task) && <button className="button primary small" onClick={() => onVerify(product.skuId)}>继续核验</button>}
+    {execute && task.type === 'trial' && task.status === 'waiting' &&
+      <button className="button primary small" disabled={!canStartTrial} onClick={() => action('start-task')}>开始试卖</button>}
+    {execute && !['purchase', 'verification'].includes(task.type) && active && <div className="r2-tabs">
+      {task.status === 'pending' && <button className="button secondary small" disabled={due && now < task.dueAt} onClick={() => action('start-task')}>开始执行</button>}
+      <button className="button primary small" disabled={due && now < task.dueAt} onClick={() => action('complete-task')}>
+        {task.type === 'shelf-transfer' ? '确认已补架' : '完成任务'}
+      </button>
+    </div>}
+    {(task.feedback ?? []).map(entry => <p key={entry.eventId} className="r4-simple">{formatSimulationTime(entry.at)} · {entry.note}</p>)}
+    {execute && task.status !== 'cancelled' && <div className="r4-feedback">
+      <label className="r2-field">店主反馈<input maxLength={400} value={note} onChange={event => setNote(event.target.value)} /></label>
+      <button className="button secondary small" disabled={!note.trim()} onClick={() => {
+        if (execute({ type: 'record-task-feedback', storeId, taskId, note, commandId: nextId() })) setNote('');
+      }}>保存反馈</button>
+    </div>}
+  </details>;
+}
+
+function SaleForm({ ledger, products, execute }: { ledger: StoreLedger; products: Product[]; execute: ExecuteCommand }) {
+  const [skuId, setSkuId] = useState<SkuId | ''>('');
+  const [units, setUnits] = useState('');
+  const available = products.filter(product => ledger.assortment.some(row => row.skuId === product.skuId &&
+    (row.status === 'active' || row.status === 'trial' && ledger.tasks.some(task => task.type === 'trial' && task.status === 'working' && task.payload.skuId === row.skuId))));
+  return <details className="r4-panel"><summary>模拟销售登记</summary>
+    <label className="r2-field">销售商品<select value={skuId} onChange={event => setSkuId(available.find(row => row.skuId === event.target.value)?.skuId ?? '')}>
+      <option value="">选择在售商品</option>{available.map(product => <option key={product.skuId} value={product.skuId}>{product.name}</option>)}
+    </select></label>
+    <label className="r2-field">售出数量（零售单位）<input type="number" min="1" step="1" value={units} onChange={event => setUnits(event.target.value)} /></label>
+    <button className="button secondary small" disabled={!skuId || !Number.isSafeInteger(Number(units)) || Number(units) <= 0} onClick={() => {
+      const id = nextId();
+      if (skuId && execute({ type: 'record-sale', storeId: ledger.store.storeId, skuId, units: Number(units), saleId: 'sale-' + id, commandId: id })) setUnits('');
+    }}>确认模拟销售</button>
+  </details>;
+}

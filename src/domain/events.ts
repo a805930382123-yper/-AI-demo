@@ -17,11 +17,24 @@ export type DecisionCommand = { storeId: StoreId } & (
   | { type: 'confirm-external-purchase'; reportId: string }
 );
 
+export type FulfillmentCommand = { storeId: StoreId } & (
+  | { type: 'start-delivery'; orderId: string }
+  | { type: 'record-receipt'; orderId: string; receiptId: string; lines: { skuId: SkuId; units: number }[]; shortageNote?: string }
+  | { type: 'schedule-redelivery'; orderId: string; expectedAt: number }
+  | { type: 'cancel-order-lines'; orderId: string; lines: { skuId: SkuId; units: number }[] }
+  | { type: 'start-task'; taskId: string }
+  | { type: 'complete-task'; taskId: string }
+  | { type: 'record-task-feedback'; taskId: string; note: string }
+  | { type: 'record-sale'; saleId: string; skuId: SkuId; units: number }
+);
+
 export type Command = { commandId: string } & (
   | { type: 'advance-clock'; targetTime: number }
   | { type: 'sync-book-stock'; storeId: StoreId; skuId: SkuId; units: number; observedAt: number }
   | InventoryCommand
   | DecisionCommand
+  | FulfillmentCommand
+  | { type: 'schedule-s05'; storeId: StoreId }
 );
 
 type EventMetadata = {
@@ -39,15 +52,20 @@ export type BusinessEvent = EventMetadata & (
   | { type: 'inventory-started' | 'inventory-draft-saved'; storeId: StoreId; payload: { sessionId: string } }
   | { type: 'inventory-confirmed'; storeId: StoreId; payload: InventoryConfirmation & { sessionId: string; ledgerVersion: number } }
   | { type: 'decision-recorded'; storeId: StoreId; payload: DecisionCommand & { newEntityIds: string[] } }
+  | { type: 'fulfillment-recorded'; storeId: StoreId; payload: FulfillmentCommand & { resultIds: string[] } }
+  | { type: 'simulation-scheduled'; storeId: StoreId; payload: { scenarioId: string; scheduledEventIds: string[] } }
+  | { type: 'scheduled-event-skipped'; storeId: StoreId; payload: { reason: string; scheduledType: PendingEvent['type'] } }
 );
 
-export interface PendingEvent {
+export type PendingEvent = {
   eventId: string;
   storeId: StoreId;
   dueAt: number;
-  type: 'receipt' | 'sale';
   entityRefs: string[];
-}
+} & (
+  | { type: 'receipt'; orderId: string; skuId: SkuId; maxUnits: number }
+  | { type: 'sale'; skuId: SkuId; units: number }
+);
 
 export interface SimulationClock {
   now: number;

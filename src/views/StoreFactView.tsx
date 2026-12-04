@@ -1,10 +1,12 @@
 import { BatteryFull, Store, Wifi } from 'lucide-react';
 import { useState } from 'react';
+import type { BusinessEvent } from '../domain/events';
 import type { DataQuality, FactSource, InventoryFact, Product, SkuId, StoreLedger, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
 import DecisionBoard from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
+import TaskCenter from './TaskCenter';
 import './store-facts.css';
 
 const labels: Record<DataQuality, string> = {
@@ -28,10 +30,10 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
   </>;
 }
 
-const navigation = { ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作' };
+const navigation = { ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作', tasks: '任务中心' };
 
-export default function StoreFactView({ view, facts, ledger, products, execute }: {
-  view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; products: Product[]; execute: ExecuteCommand;
+export default function StoreFactView({ view, facts, ledger, products, events, execute }: {
+  view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; execute: ExecuteCommand;
 }) {
   const [section, setSection] = useState<keyof typeof navigation>('ledger');
   const [selected, setSelected] = useState<string | null>(null);
@@ -99,7 +101,8 @@ export default function StoreFactView({ view, facts, ledger, products, execute }
     </header>
     <nav className="fact-navigation" aria-label="货盘工具">
       {(Object.entries(navigation) as [keyof typeof navigation, string][]).filter(([key]) => key === 'ledger' ||
-        (facts.canSeeLedger && (key !== 'count' || view === 'mobile'))).map(([key, title]) =>
+        (facts.canSeeLedger && (key !== 'count' || view === 'mobile')) ||
+        (key === 'tasks' && view === 'admin' && facts.store.authorization.includes('purchase'))).map(([key, title]) =>
         <button key={key} className="button subtle small" aria-pressed={section === key} onClick={() => setSection(key)}>{title}</button>)}
     </nav>
     <div className="fact-body" key={section}>
@@ -108,6 +111,9 @@ export default function StoreFactView({ view, facts, ledger, products, execute }
       {section === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} onVerify={view === 'mobile' ? onVerify : undefined} />}
       {section === 'actions' && <DecisionBoard ledger={ledger} products={products} now={facts.clock}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined} />}
+      {section === 'tasks' && <TaskCenter ledger={ledger} products={products} events={events} now={facts.clock}
+        execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined}
+        onSuggestions={facts.canSeeLedger ? () => setSection('actions') : undefined} limited={!facts.canSeeLedger} />}
     </div>
   </>;
 

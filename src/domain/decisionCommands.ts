@@ -1,5 +1,6 @@
 import type { BusinessState } from './businessState';
 import type { DecisionCommand } from './events';
+import { applyReceivedExternalStock, trialTasks } from './fulfillment.ts';
 import { dayMs, simulationDay } from './dates.ts';
 import { coordinatePurchase, remainingPurchaseBudget } from './purchasePlanning.ts';
 import { refreshRecommendations } from './recommendations.ts';
@@ -92,20 +93,15 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
     const units = report.packs * packSize;
     const orderId = 'external-' + eventId;
     const order: Order = { orderId, storeId, expectedAt: report.expectedAt, confirmedAt: now, channel: 'external',
-      status: report.arrived ? 'completed' : report.expectedAt < now ? 'exception' : 'confirmed',
+      status: report.arrived ? 'completed' : report.expectedAt < now ? 'exception' : 'shipping',
       lines: [{ skuId, units, packSize, packPriceCents: packCostCents, receivedUnits: report.arrived ? units : 0, cancelledUnits: 0 }],
     };
     const next: StoreLedger = { ...ledger, orders: [...ledger.orders, order], ledgerVersion: ledger.ledgerVersion + 1,
       externalPurchases: ledger.externalPurchases.map(row => row === report ? { ...row, status: 'confirmed' } : row) };
     if (report.arrived) {
-      next.receipts = [...ledger.receipts, { receiptId: 'receipt-' + eventId, orderId, storeId, lines: [{ skuId, units }], receivedAt: now }];
-      next.inventory = ledger.inventory.map(row => row.skuId !== skuId ? row : {
-        ...row, total: row.total.quantity === null || (row.total.quality !== 'effective' && row.total.quality !== 'estimated') ? row.total :
-          { ...row.total, quantity: row.total.quantity + units, quality: 'estimated', source: 'receipt', observedAt: now,
-            updatedAt: now, ledgerVersion: next.ledgerVersion, eventId },
-        positions: row.positions.map(position => position.quantity === null ? position :
-          { ...position, quantity: null, quality: 'stale', updatedAt: now, ledgerVersion: next.ledgerVersion, eventId }),
-      });
+      const receipt = { receiptId: 'receipt-' + eventId, orderId, storeId, lines: [{ skuId, units }], receivedAt: now };
+      Object.assign(next, applyReceivedExternalStock(ledger, order, receipt, eventId));
+      next.receipts = [...ledger.receipts, receipt];
     }
     return result(next, [orderId]);
   }
@@ -200,8 +196,8 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
   }));
   return result({
     ...ledger, orders: [...ledger.orders, ...orders], carts: replace({ ...cart, status: 'handed-off', version: cart.version + 1 }),
-    tasks: ledger.tasks.map(task => task.payload.cartId === cart.cartId && task.status === 'pending' ?
-      { ...task, status: 'waiting', resultRefs: orders.map(row => row.orderId) } : task),
+    tasks: [...ledger.tasks.map(task => task.payload.cartId === cart.cartId && task.status === 'pending' ?
+      { ...task, status: 'waiting' as const, resultRefs: orders.map(row => row.orderId) } : task), ...trialTasks(ledger, orders, now)],
     ledgerVersion: ledger.ledgerVersion + 1,
   }, orders.map(row => row.orderId));
 }

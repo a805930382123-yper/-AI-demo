@@ -132,6 +132,7 @@ export interface SalesRecord {
   costCents?: number;
   source: 'POS' | 'simulation';
   locationId?: LocationId;
+  trialTaskId?: string;
 }
 
 export interface PurchaseLine {
@@ -195,6 +196,7 @@ export interface Order {
   status: 'confirmed' | 'shipping' | 'partial' | 'completed' | 'cancelled' | 'exception';
   expectedAt: number;
   confirmedAt: number;
+  shortageNote?: string;
 }
 
 export interface Receipt {
@@ -264,6 +266,7 @@ export interface Task {
   dependencies: string[];
   createdAt: number;
   resultRefs: string[];
+  feedback?: { eventId: string; at: number; note: string }[];
 }
 
 export interface PlatformResource {

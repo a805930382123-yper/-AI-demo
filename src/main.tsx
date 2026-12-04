@@ -23,6 +23,7 @@ function App() {
   const { business, storeId, commands } = session;
   const facts = selectStoreFacts(business, storeId, mode);
   const ledger = business.stores.find(row => row.store.storeId === storeId)!;
+  const nextScheduled = [...business.clock.pendingEvents].sort((a, b) => a.dueAt - b.dueAt)[0];
 
   const commit = (next: DemoSession, message = '') => {
     setSession(next);
@@ -37,7 +38,10 @@ function App() {
   const execute = (command: Command) => {
     const next = dispatchCommand(business, command);
     if (next.status === 'applied') {
-      commit({ ...session, business: next.state, commands: [...commands, command] }, command.type === 'confirm-inventory' ? '已提交勾选观察，货盘已更新' : '');
+      const message = command.type === 'confirm-inventory' ? '已提交勾选观察，货盘已更新' :
+        command.type === 'schedule-s05' ? '模拟履约已安排，可逐个推进事件。' :
+          next.events.find(event => event.type === 'scheduled-event-skipped') ? '部分模拟事件条件未满足。可在执行历史核对原因。' : '';
+      commit({ ...session, business: next.state, commands: [...commands, command] }, message);
       return true;
     }
     if (next.status === 'rejected') setNotice(next.reason ?? '此次操作未保存。');
@@ -92,11 +96,18 @@ function App() {
           const targetTime = business.clock.now + dayMs;
           execute({ type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime });
         }}>推进 1 天</button>
+        {business.seasonalForecasts.some(row => row.storeId === storeId) && mode === 'mobile' &&
+          <button className="button secondary small" disabled={business.clock.scenarioId === 'water-holiday'} onClick={() =>
+            execute({ type: 'schedule-s05', storeId, commandId: 's05-' + business.clock.now })}>安排日常与节日履约</button>}
+        {nextScheduled && <button className="button secondary small" title={formatSimulationTime(nextScheduled.dueAt)} onClick={() => {
+          const targetTime = Math.max(nextScheduled.dueAt, business.clock.now + 1);
+          execute({ type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime });
+        }}>推进至下一事件</button>}
         <button className="button subtle small" onClick={exportData}>导出演示数据</button>
       </div>
       {notice && <p role="status" className="sim-status">{notice}</p>}
     </header>
-    <StoreFactView key={mode + storeId + viewRevision} view={mode} facts={facts} ledger={ledger} products={business.products} execute={execute} />
+    <StoreFactView key={mode + storeId + viewRevision} view={mode} facts={facts} ledger={ledger} products={business.products} events={business.events} execute={execute} />
   </>;
 }
 

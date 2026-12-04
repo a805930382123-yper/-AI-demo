@@ -31,6 +31,40 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function parseFulfillmentCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
+  const storeId = business.stores.find(row => row.store.storeId === input.storeId)?.store.storeId;
+  if (!storeId) return null;
+  const { type } = input;
+  const base = { storeId, commandId };
+  if (type === 'schedule-s05') return { ...base, type };
+  if ((type === 'start-task' || type === 'complete-task' || type === 'record-task-feedback') && typeof input.taskId === 'string') {
+    if (type !== 'record-task-feedback') return { ...base, type, taskId: input.taskId };
+    if (typeof input.note === 'string') return { ...base, type, taskId: input.taskId, note: input.note };
+  }
+  if (type === 'record-sale' && typeof input.saleId === 'string' && typeof input.units === 'number') {
+    const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;
+    if (skuId) return { ...base, type, skuId, saleId: input.saleId, units: input.units };
+  }
+  if (typeof input.orderId !== 'string') return null;
+  const order = { ...base, orderId: input.orderId };
+  if (type === 'start-delivery') return { ...order, type };
+  if (type === 'schedule-redelivery' && typeof input.expectedAt === 'number') return { ...order, type, expectedAt: input.expectedAt };
+  if ((type === 'record-receipt' || type === 'cancel-order-lines') && Array.isArray(input.lines)) {
+    const lines = [];
+    for (const row of input.lines as unknown[]) {
+      if (!isObject(row) || typeof row.units !== 'number') return null;
+      const skuId = business.products.find(product => product.skuId === row.skuId)?.skuId;
+      if (!skuId) return null;
+      lines.push({ skuId, units: row.units });
+    }
+    if (type === 'cancel-order-lines') return { ...order, type, lines };
+    if (typeof input.receiptId === 'string' && (input.shortageNote === undefined || typeof input.shortageNote === 'string')) {
+      return { ...order, type, lines, receiptId: input.receiptId, shortageNote: input.shortageNote };
+    }
+  }
+  return null;
+}
+
 function parseDecisionCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
   const store = business.stores.find(row => row.store.storeId === input.storeId)?.store;
   if (!store) return null;
@@ -129,7 +163,8 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
       command = { type: input.type, commandId: input.commandId, storeId: store.store.storeId, skuId: product.skuId,
         units: input.units, observedAt: input.observedAt };
     } else {
-      command = parseInventoryCommand(input, business, input.commandId) ?? parseDecisionCommand(input, business, input.commandId);
+      command = parseInventoryCommand(input, business, input.commandId) ?? parseDecisionCommand(input, business, input.commandId) ??
+        parseFulfillmentCommand(input, business, input.commandId);
     }
     if (!command) return fresh;
     let result = dispatchCommand(business, command);
