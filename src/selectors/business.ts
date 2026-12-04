@@ -96,7 +96,9 @@ function allowedOperationalPayload(event: BusinessEvent): Record<string, unknown
     const response = event.payload.response;
     const responseFields = ['status', 'reason', 'seenAt', 'acceptedAt', 'declinedAt', 'deferredAt', 'startedAt', 'completedAt'];
     return { planId: event.payload.planId, revision: event.payload.revision, resourceId: event.payload.resourceId,
-      ...(response && typeof response === 'object' && { response: Object.fromEntries(Object.entries(response).filter(([key]) => responseFields.includes(key))) }),
+      ...(typeof response === 'object' && response !== null ? {
+        response: Object.fromEntries(Object.entries(response).filter(([key]) => responseFields.includes(key))),
+      } : {}),
     };
   }
   return Object.fromEntries(Object.entries(event.payload).filter(([key]) => operationalFields[event.type]?.includes(key)));
