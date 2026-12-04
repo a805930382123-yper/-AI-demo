@@ -481,3 +481,23 @@ test('R6 authorization changes affect the historical view and simulation weather
   await click(page, '前往区域诊断');
   assert.equal(await page.getByLabel('诊断区域', { exact: true }).inputValue(), 'LOC-001');
 }));
+
+test('R6 shows the resource target and actual feedback metric names before a plan is published', async context => testOnPage(context, async page => {
+  await checkpoint(page, 'platform-trial');
+  const draft = page.locator('[data-plan-id]').first();
+  const confirmation = draft.getByRole('region', { name: '发布前核对' });
+  assert.match(await confirmation.textContent(), /预期目标.*售罄率至少 70%/);
+  assert.match(await confirmation.textContent(), /反馈指标.*触达.*查看.*采纳.*拒绝.*开始试卖.*已复盘.*采纳率.*草稿金额.*已确认采购.*实收金额/);
+  await click(draft, '确认发布');
+  const funnel = draft.getByLabel('计划漏斗');
+  assert.match(await funnel.textContent(), /触达2查看0采纳0拒绝0开始试卖0已复盘0采纳率—/);
+
+  await module(page, '资源与策略');
+  const resource = page.locator('[data-resource-id="RES-004"]');
+  await opened(resource);
+  await click(resource, '创建计划草稿');
+  const promotion = page.locator('[data-plan-id]').first().getByRole('region', { name: '发布前核对' });
+  assert.match(await promotion.textContent(), /该资源未设置量化目标/);
+  assert.match(await promotion.textContent(), /开始执行/);
+  assert.doesNotMatch(await promotion.textContent(), /至少 70%|开始试卖/);
+}));

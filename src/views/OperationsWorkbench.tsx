@@ -131,6 +131,10 @@ function PlanCard({ state, plan, execute, latest, selected, historical, onRevisi
   const resource = state.resources.find(row => row.resourceId === plan.resourceId)!;
   const matches = platformMatchDetails(state, resource, latest && plan.status === 'draft' ? matchResource(state, resource) : plan.matches);
   const metrics = planFunnel(state, plan);
+  const funnel = { 符合: metrics.eligible, 触达: metrics.reached, 查看: metrics.viewed, 采纳: metrics.accepted, 拒绝: metrics.declined,
+    [resource.initialPacks ? '开始试卖' : '开始执行']: metrics.started, 已复盘: metrics.reviewed,
+    采纳率: metrics.acceptanceRate === null ? '—' : `${metrics.acceptanceRate * 100}%`,
+    草稿金额: money(metrics.draftCents), 已确认采购: money(metrics.confirmedCents), 实收金额: money(metrics.receivedCents) };
   return <details className="r4-panel" open={selected || (latest && plan.status === 'draft') ? true : undefined} data-plan-id={planId} data-plan-revision={revision}>
     <summary><strong>{resource.name} · v{revision}</strong><span>{historical ? '历史记录' : planLabel[plan.status]}</span></summary>
     <p>{planId} · {plan.origin === 'opportunity' ? '需求驱动' : '资源驱动'} · {plan.start} 至 {plan.end}</p>
@@ -141,6 +145,13 @@ function PlanCard({ state, plan, execute, latest, selected, historical, onRevisi
         <label className="r2-check" key={row.storeId}><input type="checkbox" checked={targets.includes(row.storeId)} onChange={event =>
           setTargets(event.target.checked ? [...targets, row.storeId] : targets.filter(id => id !== row.storeId))} />
           {state.stores.find(ledger => ledger.store.storeId === row.storeId)!.store.name}</label>)}</fieldset>
+      <section className="r4-simple" aria-label="发布前核对">
+        <h3>发布前核对</h3>
+        <p><strong>预期目标</strong> · {resource.sellThroughTarget === undefined ? '该资源未设置量化目标。' :
+          `试卖结束时售罄率至少 ${new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 }).format(resource.sellThroughTarget)}。`}</p>
+        <p><strong>反馈指标</strong> · {Object.keys(funnel).join('、')}{resource.initialPacks ? '、试卖售罄率' : ''}。</p>
+        <small>采纳率按已采纳门店数除以已查看门店数计算。</small>
+      </section>
       <button className="button primary small" disabled={!targets.some(id => matches.some(row => row.storeId === id && row.status === 'eligible'))} onClick={() =>
         execute({ type: 'publish-platform-plan', planId, revision, targetStores: targets.filter(id => matches.some(row => row.storeId === id && row.status === 'eligible')),
           commandId: operationsId() })}>确认发布</button>
@@ -150,9 +161,7 @@ function PlanCard({ state, plan, execute, latest, selected, historical, onRevisi
     {latest && plan.status === 'withdrawn' && <button className="button secondary small" onClick={onRevision}>创建下一版本</button>}
     {plan.status !== 'draft' && <>
       <dl className="r5-metrics" aria-label="计划漏斗">
-        {Object.entries({ 符合: metrics.eligible, 触达: metrics.reached, 查看: metrics.viewed, 采纳: metrics.accepted, 拒绝: metrics.declined,
-          [resource.initialPacks ? '开始试卖' : '开始执行']: metrics.started, 已复盘: metrics.reviewed, 采纳率: metrics.acceptanceRate === null ? '—' : `${metrics.acceptanceRate * 100}%`,
-          草稿金额: money(metrics.draftCents), 已确认采购: money(metrics.confirmedCents), 实收金额: money(metrics.receivedCents) }).map(([name, value]) =>
+        {Object.entries(funnel).map(([name, value]) =>
           <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
       </dl>
       <details className="r4-panel"><summary>触达与执行明细</summary>{metrics.responses.map(response => {

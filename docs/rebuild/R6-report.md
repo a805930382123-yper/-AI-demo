@@ -12,8 +12,12 @@
 
 ## 验证与交接
 
-- `npm test` 64/64 通过；`npm run test:e2e` 9/9 通过，其中 S01–S07 分别有可复跑浏览器流程；`npm run build` 通过。浏览器验证移动宽度、三端切换、授权撤回、幂等相关操作、跨日和刷新。
+- `npm test` 64/64 通过；`npm run test:e2e` 10/10 通过，其中 S01–S07 分别有可复跑浏览器流程；`npm run build` 通过。浏览器验证移动宽度、三端切换、授权撤回、幂等相关操作、跨日和刷新。
 - 新增 `src/fixtures/checkpoints.ts`、`src/domain/questions.ts`、`src/views/StoreQuestions.tsx`、`tests/browser.e2e.mjs` 和 `tests/r6.test.ts`。更新应用入口、三端外壳及相关业务 UI，沿用原状态、持久化 API 及样式。
 - [最终验收矩阵](final-acceptance.md) 逐项关联 20 条验收证据。[README](../../README.md) 和 [讲解脚本](demo-script.md) 提供可运行、可演示的交付入口。
 - 三端截图保存为 [门店今日](r6-screenshots/01-mobile-today.png)、[中台计算追溯](r6-screenshots/02-hub-trace.png)、[彩华计划预览](r6-screenshots/03-platform-plan.png)。
 - 施工侧门禁通过。分享版独立打开证据由打包施工提交提供，最终独立验收由总控完成。
+
+## 独立审查返修
+
+彩华计划草稿在「确认发布」前显示资源目标和反馈指标。RES-003 直接显示资源配置的试卖结束售罄率至少 70%，未配置量化目标的资源明确显示该状态。反馈指标沿用发布后的计划漏斗，显示采纳率口径和试卖售罄率。新增浏览器回归覆盖试卖与 P2 两类计划，复现发布前信息缺失后通过。
