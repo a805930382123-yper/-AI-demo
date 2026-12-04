@@ -1,0 +1,66 @@
+import type { BusinessState } from '../domain/businessState';
+import type { BusinessEvent, Command } from '../domain/events';
+
+const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
+
+type CommandResult =
+  | { status: 'applied'; state: BusinessState; events: [BusinessEvent] }
+  | { status: 'duplicate' | 'rejected'; state: BusinessState; events: []; reason?: string };
+
+export function dispatchCommand(state: BusinessState, command: Command): CommandResult {
+  const eventId = 'event-' + command.commandId;
+  if (!command.commandId.trim()) {
+    return { status: 'rejected', state, events: [], reason: '缺少操作编号。' };
+  }
+  if (state.clock.processedEventIds.includes(eventId)) {
+    return { status: 'duplicate', state, events: [] };
+  }
+
+  const addEvent = (next: BusinessState, event: BusinessEvent): CommandResult => ({
+    status: 'applied',
+    state: {
+      ...next,
+      clock: { ...next.clock, processedEventIds: [...state.clock.processedEventIds, eventId] },
+      events: [...state.events, event],
+    },
+    events: [event],
+  });
+  const now = state.clock.now;
+  const metadata = { eventId, correlationId: command.commandId, recordedAt: now };
+
+  switch (command.type) {
+    case 'advance-clock': {
+      const { targetTime } = command;
+      if (!Number.isSafeInteger(targetTime) || targetTime <= now || targetTime > lastSimulationTime) {
+        return { status: 'rejected', state, events: [], reason: '请选择有效且晚于当前时间的模拟日期。' };
+      }
+      return addEvent({ ...state, clock: { ...state.clock, now: targetTime } }, {
+        ...metadata, type: 'clock-advanced', actor: 'simulation', occurredAt: targetTime, recordedAt: targetTime,
+        entityRefs: [state.clock.scenarioId], payload: { from: now, to: targetTime },
+      });
+    }
+    case 'sync-book-stock': {
+      const { storeId, skuId, units, observedAt } = command;
+      const ledger = state.stores.find(row => row.store.storeId === storeId);
+      const item = ledger?.inventory.find(row => row.skuId === skuId);
+      if (!ledger || !item || !ledger.store.dataSources.includes('ERP')) {
+        return { status: 'rejected', state, events: [], reason: '门店暂无该商品的 ERP 库存档案。' };
+      }
+      if (!Number.isSafeInteger(units) || units < 0) {
+        return { status: 'rejected', state, events: [], reason: '账面库存必须为非负整数。' };
+      }
+      if (!Number.isSafeInteger(observedAt) || observedAt < 0 || observedAt > now ||
+        (item.book.observedAt !== null && observedAt < item.book.observedAt)) {
+        return { status: 'rejected', state, events: [], reason: '账面记录时间早于已有记录或晚于当前模拟时间。' };
+      }
+      const version = ledger.ledgerVersion + 1;
+      const book = { ...item.book, quantity: units, quality: 'effective' as const, source: 'erp' as const,
+        observedAt, updatedAt: now, eventId, ledgerVersion: version };
+      const next = { ...ledger, ledgerVersion: version, inventory: ledger.inventory.map(row => row === item ? { ...row, book } : row) };
+      return addEvent({ ...state, stores: state.stores.map(row => row === ledger ? next : row) }, {
+        ...metadata, type: 'book-stock-synced', actor: 'system', occurredAt: observedAt, storeId,
+        entityRefs: [storeId, skuId], payload: { skuId, units, ledgerVersion: version },
+      });
+    }
+  }
+}
