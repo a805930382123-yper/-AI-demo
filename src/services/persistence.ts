@@ -205,7 +205,8 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
         parseFulfillmentCommand(input, business, input.commandId) ?? parseOperationsCommand(input, business, input.commandId);
     }
     if (!command) return fresh;
-    let result = dispatchCommand(business, command);
+    // Reconstruct existing platform history, including older plans that predate resource-level deduplication.
+    let result = dispatchCommand(business, command, 'history');
     // Earlier R4 builds could confirm observations predating a stock movement. Keep those observations in the draft.
     if (command.type === 'confirm-inventory' && result.status === 'rejected' && result.staleObservations) {
       const staleIds = new Set(result.staleObservations.map(row => row.observationId));

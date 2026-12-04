@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
-import { matchResource } from '../domain/platform';
+import { latestResourcePlan, matchResource } from '../domain/platform';
 import { peerBenchmark } from '../domain/trialContext';
 import type { PlatformPlan, PlatformResource, StoreId } from '../domain/types';
-import { planFunnel, platformOverview } from '../selectors/operations';
+import { planFunnel, platformMatchDetails, platformOverview } from '../selectors/operations';
 import { selectStoreFacts } from '../selectors/storeFacts';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import './operations.css';
@@ -19,9 +19,11 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
 }) {
   const [tab, setTab] = useState<'overview' | 'opportunity' | 'resource' | 'plans' | 'assets'>('overview');
   const [region, setRegion] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState<string>();
   const tabs = { overview: '运营总览', opportunity: '经营机会中心', resource: '资源池', plans: '计划管理', assets: '门店与参照样本' } as const;
   const overview = platformOverview(state);
-  const resources = state.resources.filter(row => tab !== 'opportunity' || (row.initialPacks && matchResource(state, row).some(match => match.status === 'eligible')));
+  const resources = state.resources.filter(row => tab !== 'opportunity' || (row.initialPacks &&
+    (latestResourcePlan(state.plans, row.resourceId) || matchResource(state, row).some(match => match.status === 'eligible'))));
   const draft = (resource: PlatformResource, previous?: PlatformPlan) => {
     if (execute({ type: 'draft-platform-plan', resourceId: resource.resourceId, origin: previous?.origin ?? (tab === 'opportunity' ? 'opportunity' : 'resource'),
       planId: previous?.planId, revision: previous?.revision, commandId: operationsId() })) setTab('plans');
@@ -46,19 +48,27 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
     </>}
     {(tab === 'opportunity' || tab === 'resource') && <>
       {resources.length === 0 && <p className="fact-empty">暂无符合条件的经营机会。</p>}
-      {resources.map(resource => <details className="r4-panel" key={resource.resourceId} data-resource-id={resource.resourceId}>
-        <summary><strong>{resource.name}</strong><span>{resource.expansion === 'P2' ? 'P2' : resource.status === 'available' ? '可用' : '不可用'}</span></summary>
-        <p>{resource.resourceId} · {resource.conditions}</p>
-        {(resource.initialPacks || resource.expansion === 'P2') && <>
-          <MatchRows state={state} matches={matchResource(state, resource)} />
-          <button className="button primary small" onClick={() => draft(resource)}>创建计划草稿</button>
-        </>}
-      </details>)}
+      {resources.map(resource => {
+        const existing = latestResourcePlan(state.plans, resource.resourceId);
+        return <details className="r4-panel" key={resource.resourceId} data-resource-id={resource.resourceId}>
+          <summary><strong>{resource.name}</strong><span>{resource.expansion === 'P2' ? 'P2' : resource.status === 'available' ? '可用' : '不可用'}</span></summary>
+          <p>{resource.resourceId} · {resource.conditions}</p>
+          {(resource.initialPacks || resource.expansion === 'P2') && <>
+            <MatchRows matches={platformMatchDetails(state, resource, matchResource(state, resource))} />
+            {existing ? <button className="button secondary small" onClick={() => { setSelectedPlan(existing.planId); setTab('plans'); }}>查看已有计划</button> :
+              <button className="button primary small" onClick={() => draft(resource)}>创建计划草稿</button>}
+          </>}
+        </details>;
+      })}
     </>}
     {tab === 'plans' && <>
       {!state.plans.length && <p className="fact-empty">暂无运营计划，可从机会中心或资源池发起。</p>}
-      {[...state.plans].reverse().map(plan => <PlanCard key={`${plan.planId}/${plan.revision}`} state={state} plan={plan} execute={execute}
-        latest={!state.plans.some(row => row.planId === plan.planId && row.revision > plan.revision)} onRevision={() => draft(state.resources.find(row => row.resourceId === plan.resourceId)!, plan)} />)}
+      {[...state.plans].reverse().map(plan => {
+        const current = latestResourcePlan(state.plans, plan.resourceId);
+        return <PlanCard key={`${plan.planId}/${plan.revision}`} state={state} plan={plan} execute={execute}
+          latest={plan === current} selected={plan === current && selectedPlan === plan.planId} historical={plan.planId !== current?.planId}
+          onRevision={() => draft(state.resources.find(row => row.resourceId === plan.resourceId)!, plan)} />;
+      })}
     </>}
     {tab === 'assets' && <>
       <label className="r2-field">按区域筛选<select value={region} onChange={event => setRegion(event.target.value)}>
@@ -87,33 +97,28 @@ export default function OperationsWorkbench({ state, execute, onStore }: {
   </section>;
 }
 
-function MatchRows({ state, matches }: { state: BusinessState; matches: PlatformPlan['matches'] }) {
-  return <div>{matches.map(row => {
-    const store = state.stores.find(entry => entry.store.storeId === row.storeId)!.store;
-    const visible = store.authorization.includes('operations') && store.authorization.includes('ledger');
-    const showPending = row.status === 'pending' && store.authorization.includes('onboarding');
-    return <div className="r4-simple" key={row.storeId} data-match-status={visible || showPending ? row.status : 'excluded'}>
-      <strong>{store.authorization.length ? store.name : '未授权门店'} · {visible || showPending ? matchLabel[row.status] : '授权范围不足'}</strong>
-      {(visible || showPending) && <p>{row.reason}{row.packs ? ` 建议 ${row.packs} 箱。` : ''}</p>}
-      {visible && row.evidenceRefs.length > 0 && <small>{row.evidenceRefs.join(' · ')}</small>}
-    </div>;
-  })}</div>;
+function MatchRows({ matches }: { matches: ReturnType<typeof platformMatchDetails> }) {
+  return <div>{matches.map(row => <div className="r4-simple" key={row.storeId} data-match-status={row.status} data-match-store={row.storeId}>
+    <strong>{row.storeName} · {matchLabel[row.status]}</strong>
+    <p>{row.reason}{row.packs ? ` 建议 ${row.packs} 箱。` : ''}</p>
+    {row.evidenceRefs.length > 0 && <small>{row.evidenceRefs.join(' · ')}</small>}
+  </div>)}</div>;
 }
 
-function PlanCard({ state, plan, execute, latest, onRevision }: {
-  state: BusinessState; plan: PlatformPlan; execute: ExecuteCommand; latest: boolean; onRevision: () => void;
+function PlanCard({ state, plan, execute, latest, selected, historical, onRevision }: {
+  state: BusinessState; plan: PlatformPlan; execute: ExecuteCommand; latest: boolean; selected: boolean; historical: boolean; onRevision: () => void;
 }) {
   const [targets, setTargets] = useState(plan.targetStores);
   const { planId, revision } = plan;
   const resource = state.resources.find(row => row.resourceId === plan.resourceId)!;
-  const matches = plan.status === 'draft' ? matchResource(state, resource) : plan.matches;
+  const matches = platformMatchDetails(state, resource, latest && plan.status === 'draft' ? matchResource(state, resource) : plan.matches);
   const metrics = planFunnel(state, plan);
-  return <details className="r4-panel" open={plan.status === 'draft' ? true : undefined} data-plan-id={planId} data-plan-revision={revision}>
-    <summary><strong>{resource.name} · v{revision}</strong><span>{planLabel[plan.status]}</span></summary>
+  return <details className="r4-panel" open={selected || (latest && plan.status === 'draft') ? true : undefined} data-plan-id={planId} data-plan-revision={revision}>
+    <summary><strong>{resource.name} · v{revision}</strong><span>{historical ? '历史记录' : planLabel[plan.status]}</span></summary>
     <p>{planId} · {plan.origin === 'opportunity' ? '需求驱动' : '资源驱动'} · {plan.start} 至 {plan.end}</p>
     <p>彩华商业推广 · {resource.trialDays ?? 7} 天{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>
-    <MatchRows state={state} matches={matches} />
-    {plan.status === 'draft' && <>
+    <MatchRows matches={matches} />
+    {latest && plan.status === 'draft' && <>
       <fieldset className="r5-fieldset"><legend>发布目标门店</legend>{matches.filter(row => row.status === 'eligible').map(row =>
         <label className="r2-check" key={row.storeId}><input type="checkbox" checked={targets.includes(row.storeId)} onChange={event =>
           setTargets(event.target.checked ? [...targets, row.storeId] : targets.filter(id => id !== row.storeId))} />
@@ -122,7 +127,7 @@ function PlanCard({ state, plan, execute, latest, onRevision }: {
         execute({ type: 'publish-platform-plan', planId, revision, targetStores: targets.filter(id => matches.some(row => row.storeId === id && row.status === 'eligible')),
           commandId: operationsId() })}>确认发布</button>
     </>}
-    {(plan.status === 'draft' || plan.status === 'published') && <button className="button subtle small" onClick={() =>
+    {latest && (plan.status === 'draft' || plan.status === 'published') && <button className="button subtle small" onClick={() =>
       execute({ type: 'withdraw-platform-plan', planId, revision, commandId: operationsId() })}>撤回此版本</button>}
     {latest && plan.status === 'withdrawn' && <button className="button secondary small" onClick={onRevision}>创建下一版本</button>}
     {plan.status !== 'draft' && <>

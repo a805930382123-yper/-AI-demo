@@ -1,14 +1,31 @@
 import type { BusinessState } from '../domain/businessState';
 import { simulationDay } from '../domain/dates.ts';
-import type { PlatformPlan, PurchaseLine, StoreLedger } from '../domain/types';
+import { latestResourcePlan } from '../domain/platform.ts';
+import type { PlatformMatch, PlatformPlan, PlatformResource, PurchaseLine, StoreLedger } from '../domain/types';
 
 export function platformStorePlans(state: BusinessState, ledger: StoreLedger) {
   if (!ledger.store.authorization.includes('operations')) return [];
   return state.plans.flatMap(plan => {
     const response = plan.responses.find(row => row.storeId === ledger.store.storeId);
     const { planId, revision, resourceId, start, end, status } = plan;
+    const current = latestResourcePlan(state.plans, resourceId);
+    if (current?.planId !== planId && response?.status === 'unseen') return [];
     return response ? [{ plan: { planId, revision, resourceId, start, end, status }, response,
-      open: status === 'published' && simulationDay(state.clock.now) <= end }] : [];
+      open: plan === current && status === 'published' && simulationDay(state.clock.now) <= end }] : [];
+  });
+}
+
+export function platformMatchDetails(state: BusinessState, resource: PlatformResource, matches: PlatformMatch[]) {
+  return matches.map(row => {
+    const store = state.stores.find(entry => entry.store.storeId === row.storeId)!.store;
+    const { authorization } = store;
+    const storeName = authorization.length ? store.name : '未授权门店';
+    const canSeeFacts = authorization.includes('operations') && authorization.includes('ledger');
+    if (canSeeFacts && (!resource.initialPacks || authorization.includes('purchase'))) return { ...row, storeName };
+    const showPending = row.status === 'pending' && authorization.includes('onboarding');
+    const redacted: PlatformMatch = { storeId: row.storeId, status: showPending ? 'pending' : 'excluded', evidenceRefs: [],
+      reason: showPending ? '建档条件待核验。' : canSeeFacts ? '门店未授权采购明细。' : '门店未授权经营明细。' };
+    return { ...redacted, storeName };
   });
 }
 

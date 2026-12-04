@@ -6,7 +6,7 @@ import { matchResource } from '../src/domain/platform.ts';
 import { peerBenchmark } from '../src/domain/trialContext.ts';
 import type { StoreId } from '../src/domain/types.ts';
 import { baselineTime, dayMs, initialBusinessState } from '../src/fixtures/demo.ts';
-import { planFunnel, platformOverview, platformStorePlans } from '../src/selectors/operations.ts';
+import { planFunnel, platformMatchDetails, platformOverview, platformStorePlans } from '../src/selectors/operations.ts';
 import { selectStoreFacts } from '../src/selectors/storeFacts.ts';
 import { dispatchCommand } from '../src/services/businessService.ts';
 import { loadDemoSession, saveDemoSession } from '../src/services/persistence.ts';
@@ -42,8 +42,8 @@ function flow() {
     const { planId, revision } = state.plans.at(-1)!;
     send({ type: 'respond-platform-plan', planId, revision, storeId, action, reason });
   };
-  const reject = (command: CommandInput) => {
-    const response = dispatchCommand(state, { ...command, commandId: 'rejected-attempt' });
+  const reject = (command: CommandInput, commandId = 'rejected-attempt') => {
+    const response = dispatchCommand(state, { ...command, commandId });
     assert.equal(response.status, 'rejected');
     assert.equal(response.state, state);
   };
@@ -73,11 +73,72 @@ test('S06 matches A and B with shared evidence from both entry points and keeps 
   assert.deepEqual([peers.total, peers.operated.length, peers.median], [20, 12, 12]);
   assert.ok(matches[0].evidenceRefs.includes(peers.operated[0].sampleId));
   const demand = run.draft('opportunity');
-  const resource = run.draft('resource');
+  const resourceFlow = flow();
+  const resource = resourceFlow.draft('resource');
   assert.deepEqual(demand.matches, resource.matches);
   assert.deepEqual(resource.targetStores, [A, B]);
-  run.reject({ type: 'publish-platform-plan', planId: resource.planId, revision: resource.revision, targetStores: [A, C] });
+  resourceFlow.reject({ type: 'publish-platform-plan', planId: resource.planId, revision: resource.revision, targetStores: [A, C] });
   assert.deepEqual([platformOverview(run.state()).connected, platformOverview(run.state()).samples, platformOverview(run.state()).active], [3, 20, 0]);
+});
+
+test('both origins share one resource plan even with different commands, and withdrawal advances the same plan to v2', () => {
+  const run = flow();
+  const { resourceId, planId, revision } = run.draft('opportunity');
+  const retry = { type: 'draft-platform-plan', resourceId, origin: 'resource' } as const;
+  run.reject(retry, 'retry-other-origin-before-publish');
+  run.send({ type: 'publish-platform-plan', planId, revision, targetStores: [A, B] });
+  run.reject(retry, 'retry-other-origin-after-publish');
+  run.reject({ type: 'publish-platform-plan', planId, revision, targetStores: [A, B] }, 'retry-publish');
+  assert.equal(run.state().plans.length, 1);
+  assert.equal(platformStorePlans(run.state(), run.ledger(A)).filter(row => row.open).length, 1);
+  assert.equal(platformStorePlans(run.state(), run.ledger(B)).filter(row => row.open).length, 1);
+  run.send({ type: 'withdraw-platform-plan', planId, revision });
+  run.reject(retry, 'retry-new-family-after-withdrawal');
+  run.send({ ...retry, planId, revision });
+  run.reject({ ...retry, planId, revision }, 'retry-create-v2');
+  assert.equal(run.plan().planId, planId);
+  assert.equal(run.plan().revision, 2);
+  run.send({ type: 'publish-platform-plan', planId, revision: 2, targetStores: [A] });
+  assert.deepEqual(platformStorePlans(run.state(), run.ledger(A)).map(row => [row.plan.revision, row.open]), [[1, false], [2, true]]);
+  assert.equal(run.state().events.filter(event => event.type === 'platform-recorded' && event.payload.type === 'publish-platform-plan').length, 2);
+});
+
+test('published match details use current purchase authorization while retaining the original snapshot', () => {
+  const run = flow();
+  run.publish();
+  const resource = run.state().resources.find(row => row.resourceId === run.plan().resourceId)!;
+  const detail = (storeId: StoreId) => platformMatchDetails(run.state(), resource, run.plan().matches).find(row => row.storeId === storeId)!;
+  assert.match(detail(B).reason, /预算 ¥80/);
+  assert.equal(detail(B).packs, 1);
+  assert.ok(detail(B).evidenceRefs.includes('demand-STORE-002-1'));
+  run.send({ type: 'set-authorization', storeId: B, scopes: ['operations', 'ledger', 'onboarding'] });
+  assert.deepEqual(detail(B), { storeId: B, storeName: run.ledger(B).store.name, status: 'excluded', reason: '门店未授权采购明细。', evidenceRefs: [] });
+  assert.match(detail(A).reason, /预算 ¥150/);
+  assert.match(run.plan().matches.find(row => row.storeId === B)!.reason, /预算 ¥80/);
+  run.send({ type: 'set-authorization', storeId: B, scopes: ['operations', 'ledger', 'purchase', 'onboarding'] });
+  assert.match(detail(B).reason, /预算 ¥80/);
+});
+
+test('replay retains legacy duplicate plan history but only the original published plan can receive responses', () => {
+  const run = flow();
+  const primary = run.publish();
+  const legacyPlanId = 'plan-event-legacy-resource-draft';
+  const legacyCommands: Command[] = [
+    { type: 'draft-platform-plan', resourceId: 'RES-003', origin: 'resource', commandId: 'legacy-resource-draft' },
+    { type: 'publish-platform-plan', planId: legacyPlanId, revision: 1, targetStores: [A, B], commandId: 'legacy-resource-publish' },
+    { type: 'respond-platform-plan', planId: legacyPlanId, revision: 1, storeId: B, action: 'view', commandId: 'legacy-resource-view' },
+  ];
+  const storage = new Map<string, string>();
+  const api = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) };
+  saveDemoSession(api, { storeId: B, commands: [...run.commands, ...legacyCommands], business: run.state() });
+  const restored = loadDemoSession(api);
+  assert.equal(restored.business.plans.length, 2);
+  const b = restored.business.stores[1];
+  assert.deepEqual(platformStorePlans(restored.business, b).map(row => [row.plan.planId, row.open, row.response.status]),
+    [[primary.planId, true, 'unseen'], [legacyPlanId, false, 'viewed']]);
+  assert.deepEqual(platformStorePlans(restored.business, restored.business.stores[0]).map(row => row.plan.planId), [primary.planId]);
+  assert.equal(dispatchCommand(restored.business, { type: 'respond-platform-plan', planId: legacyPlanId, revision: 1, storeId: B,
+    action: 'accept', commandId: 'legacy-attempt-after-update' }).status, 'rejected');
 });
 
 test('S06 records unique views and responses, fulfills the accepted offer and leaves refusal independent', () => {

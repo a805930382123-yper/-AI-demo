@@ -62,7 +62,7 @@ function runScheduledEvent(state: BusinessState, scheduled: PendingEvent, correl
   return 'reason' in receipt ? skip(receipt.reason) : receipt.state;
 }
 
-export function dispatchCommand(state: BusinessState, command: Command): CommandResult {
+export function dispatchCommand(state: BusinessState, command: Command, source: 'live' | 'history' = 'live'): CommandResult {
   const eventId = 'event-' + command.commandId;
   if (!command.commandId.trim()) {
     return { status: 'rejected', state, events: [], reason: '缺少操作编号。' };
@@ -112,7 +112,7 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
     case 'publish-platform-plan':
     case 'withdraw-platform-plan':
     case 'respond-platform-plan': {
-      const changed = changePlatform(state, command, eventId);
+      const changed = changePlatform(state, command, eventId, source === 'history');
       if ('reason' in changed) return { status: 'rejected', state, events: [], reason: changed.reason };
       const storeId = command.type === 'respond-platform-plan' ? command.storeId : undefined;
       const { planId, revision } = changed.plan;

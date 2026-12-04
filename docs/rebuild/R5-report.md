@@ -1,6 +1,6 @@
 # R5 彩华协同、中台追溯与试卖复盘施工报告
 
-基于本地 `refactor/retail-agent-v2` 的 `2c1048438b0612f615916bd8ed9b5e8a6ee953ad`。本轮提交为 `R5: connect platform plans and trial learning`，SHA 可用 `git log -1 --format=%H -- docs/rebuild/R5-report.md` 查询。
+基于本地 `refactor/retail-agent-v2` 的 `2c1048438b0612f615916bd8ed9b5e8a6ee953ad`，首次施工提交为 `3eb7cb586d8c134b5934ee107f46bce4f8e6cd45`。
 
 ## 交付
 
@@ -37,3 +37,9 @@
 - 新增 `src/views/OperationsWorkbench.tsx`、`StoreLearning.tsx`、`operations.css`；更新 `main.tsx`、`storeFacts.ts`、`StoreFactView.tsx`、`DecisionBoard.tsx`、`TaskCenter.tsx`。旧版平台活动、样本汇总和静态学习页保留在旧源码供参考，当前入口使用共享状态。全量演示数据导出在中台模拟控制台可用。
 - 新增 `tests/r5.test.ts` 和三张浏览器截图，无文件删除。
 - 施工侧 S06、S07 和授权联动通过。独立审查与可能的范围内返修由总控接手，R6 的完整导航、可重放检查点和分享版仍待后续轮次。
+
+## 独立审查返修
+
+- **计划去重**。经营机会中心和资源池打开同一资源的现行计划。用不同命令编号尝试重复创建或发布会被业务层拒绝。撤回 v1 后沿用计划 ID 创建 v2，按新授权重新选择发布门店。旧版本保留响应历史。旧会话已有的重复计划恢复为只读历史，只有现行计划可以继续响应。
+- **历史匹配授权**。彩华查看历史匹配时按门店当前授权读取。B 仅撤销采购权限后，旧匹配行隐藏 80 元预算、建议 1 箱和证据 ID，A 的已授权明细仍可查看。历史快照保留，重新授予权限可恢复查看。
+- `npm test` 62/62、`npm run build` 和 `git diff --check` 退出 0。Edge 158.0.4370.45 实走双入口复用、采购权限撤销、同计划发布 v2，并回归 S06/S07 全流程。返修提交为 `R5: deduplicate plans and redact historical matches`，SHA 可用 `git log -1 --format=%H -- docs/rebuild/R5-report.md` 查询。待独立复验。

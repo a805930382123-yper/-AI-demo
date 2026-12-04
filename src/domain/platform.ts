@@ -6,6 +6,12 @@ import { coordinatePurchase, dateAfter } from './purchasePlanning.ts';
 import { trialInputs } from './trialContext.ts';
 import type { PlatformMatch, PlatformPlan, PlatformResource, Recommendation, StoreLedger, Task } from './types';
 
+export function latestResourcePlan(plans: PlatformPlan[], resourceId: string) {
+  // When replay restores older duplicates, keep an already published family ahead of unused drafts.
+  const family = plans.find(plan => plan.resourceId === resourceId && plan.responses.length) ?? plans.find(plan => plan.resourceId === resourceId);
+  return family && [...plans].reverse().find(plan => plan.planId === family.planId);
+}
+
 export function matchResource(state: BusinessState, resource: PlatformResource): PlatformMatch[] {
   const today = simulationDay(state.clock.now);
   const product = state.products.find(row => row.skuId === resource.skuIds[0]);
@@ -47,7 +53,7 @@ export function matchResource(state: BusinessState, resource: PlatformResource):
   });
 }
 
-export function changePlatform(state: BusinessState, command: PlatformCommand, eventId: string):
+export function changePlatform(state: BusinessState, command: PlatformCommand, eventId: string, restoreHistory = false):
   { reason: string } | { state: BusinessState; plan: PlatformPlan; entityRefs: string[] } {
   const now = state.clock.now;
   const today = simulationDay(now);
@@ -58,6 +64,8 @@ export function changePlatform(state: BusinessState, command: PlatformCommand, e
   if (command.type === 'draft-platform-plan') {
     const resource = state.resources.find(row => row.resourceId === command.resourceId);
     if (!resource || (!resource.initialPacks && resource.expansion !== 'P2')) return { reason: '请选择可用于试卖或 P2 活动的资源。' };
+    const latest = latestResourcePlan(state.plans, resource.resourceId);
+    if (!restoreHistory && latest && current !== latest) return { reason: '该资源已有运营计划，请打开已有计划。' };
     if (command.planId && (!current || current.status !== 'withdrawn' || current.revision !== command.revision || current.resourceId !== resource.resourceId)) {
       return { reason: '请先撤回当前版本，再创建新版本。' };
     }
@@ -69,6 +77,7 @@ export function changePlatform(state: BusinessState, command: PlatformCommand, e
   }
   if (!current || current.revision !== command.revision) return { reason: '计划版本有变化，请查看最新版本。' };
   const resource = state.resources.find(row => row.resourceId === current.resourceId)!;
+  if (!restoreHistory && current !== latestResourcePlan(state.plans, resource.resourceId)) return { reason: '该资源已有现行计划，请打开该计划。' };
   if (command.type === 'publish-platform-plan') {
     if (current.status !== 'draft') return { reason: '该版本已发布或撤回。' };
     const matches = matchResource(state, resource);
