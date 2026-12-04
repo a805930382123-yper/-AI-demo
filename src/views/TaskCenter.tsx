@@ -12,29 +12,29 @@ const tabs = { suggestions: '待确认建议', purchase: '采购与订单', shop
 const orderLabels: Record<Order['status'], string> = { confirmed: '已确认', shipping: '配送中', partial: '部分收货', completed: '已结清', cancelled: '已取消', exception: '缺货待补' };
 const taskLabels: Record<Task['status'], string> = { pending: '待执行', working: '进行中', completed: '已完成', waiting: '等待前置条件', failed: '失败', cancelled: '已取消' };
 const taskNames: Record<string, string> = { purchase: '采购确认', verification: '库存核验', 'shelf-transfer': '从后仓补架', 'pause-review': '暂停进货复核',
-  trial: '新品试卖', expiry: '临期核对', quarantine: '过期商品隔离' };
+  trial: '新品试卖', promotion: '彩华推广活动', expiry: '临期核对', quarantine: '过期商品隔离' };
 const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
 
-export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false }: {
+export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false, canSeePurchase = true }: {
   ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; now: number;
-  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean;
+  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean; canSeePurchase?: boolean;
 }) {
   const [tab, setTab] = useState<keyof typeof tabs>(limited ? 'purchase' : 'suggestions');
   const { tasks, store } = ledger;
-  const inScope = (task: Task) => !limited || task.type === 'purchase';
+  const inScope = (task: Task) => limited ? task.type === 'purchase' : canSeePurchase || !['purchase', 'trial'].includes(task.type);
   const subset = tasks.filter(task => inScope(task) &&
     (tab === 'history' ? isDone(task) : tab === 'purchase' ? task.type === 'purchase' && !isDone(task) :
       tab === 'shop' ? task.type === 'shelf-transfer' && !isDone(task) : tab === 'verification' ? task.type === 'verification' && !isDone(task) :
-        tab === 'activity' ? ['trial', 'expiry', 'quarantine'].includes(task.type) && !isDone(task) :
+        tab === 'activity' ? ['trial', 'promotion', 'expiry', 'quarantine'].includes(task.type) && !isDone(task) :
           tab === 'followup' ? task.type === 'pause-review' && !isDone(task) : false));
-  const suggestions = ledger.recommendations.filter(rec => rec.status === 'pending');
-  const timeline = events.filter(event => 'storeId' in event && event.storeId === store.storeId && (!limited ||
-    event.type === 'fulfillment-recorded' && ['start-delivery', 'record-receipt', 'schedule-redelivery', 'cancel-order-lines'].includes(event.payload.type)));
+  const suggestions = ledger.recommendations.filter(rec => rec.status === 'pending' && !rec.payload.planId && (canSeePurchase || !rec.purchase));
+  const timeline = events.filter(event => 'storeId' in event && event.storeId === store.storeId && (limited || !canSeePurchase ?
+    canSeePurchase && event.type === 'fulfillment-recorded' && ['start-delivery', 'record-receipt', 'schedule-redelivery', 'cancel-order-lines'].includes(event.payload.type) : true));
   return <section aria-label="统一任务中心">
     <div className="fact-overview"><h2>任务中心</h2></div>
     <div className="r2-tabs" aria-label="任务分类">
-      {(Object.entries(tabs) as [keyof typeof tabs, string][]).filter(([key]) => !limited || key === 'purchase' || key === 'history')
+      {(Object.entries(tabs) as [keyof typeof tabs, string][]).filter(([key]) => (canSeePurchase || key !== 'purchase') && (!limited || key === 'purchase' || key === 'history'))
         .map(([key, label]) => <button type="button" className="button secondary small" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}
     </div>
     <h3 className="r4-section-title">{tabs[tab]}</h3>
@@ -43,7 +43,7 @@ export default function TaskCenter({ ledger, products, events, now, execute, onV
       {onSuggestions && <button className="button primary small" onClick={onSuggestions}>查看经营建议</button>}
       {suggestions.map(rec => <p className="r4-simple" key={rec.recommendationId}>{rec.title}</p>)}
     </>}
-    {tab === 'purchase' && <>
+    {tab === 'purchase' && canSeePurchase && <>
       {ledger.orders.length === 0 && <p className="fact-empty">暂无已确认订单。</p>}
       {[...ledger.orders].reverse().map(order => <OrderCard order={order} ledger={ledger} products={products} key={order.orderId} now={now} execute={execute} />)}
       <details className="r4-panel"><summary>确认或查看采购草稿</summary><CartPanel ledger={ledger} products={products} execute={execute} /></details>
@@ -52,13 +52,13 @@ export default function TaskCenter({ ledger, products, events, now, execute, onV
     {tab !== 'suggestions' && subset.length === 0 && <p className="fact-empty">当前栏目没有{tab === 'history' ? '已结束' : '待处理'}任务。</p>}
     {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify} />)}
     {tab === 'history' && <>
-      <details className="r4-panel"><summary>收货记录</summary>
+      {canSeePurchase && <details className="r4-panel"><summary>收货记录</summary>
         {!ledger.receipts.length && <p>暂无收货。</p>}
         {[...ledger.receipts].reverse().map(receipt => <div className="r4-simple" key={receipt.receiptId}>
           <strong>{formatSimulationTime(receipt.receivedAt)} · {receipt.receiptId}</strong><small>订单 {receipt.orderId}</small>
           {receipt.lines.map(line => <p key={line.skuId}>{products.find(row => row.skuId === line.skuId)?.name} · 实收 {line.units}</p>)}
         </div>)}
-      </details>
+      </details>}
       <details className="r4-panel"><summary>业务事件记录</summary>
         {timeline.length === 0 && <p>暂无业务事件。</p>}
         {[...timeline].reverse().map(event => <div className="r4-simple" key={event.eventId}>
@@ -81,6 +81,7 @@ function eventName(event: BusinessEvent) {
   const labels = {
     'inventory-started': '开始盘点', 'inventory-draft-saved': '保存盘点草稿', 'inventory-confirmed': '确认盘点',
     'book-stock-synced': '同步账面库存', 'decision-recorded': '经营决策', 'clock-advanced': '推进模拟时间',
+    'platform-recorded': '彩华计划', 'learning-recorded': '授权、复盘或记忆',
   };
   return labels[event.type];
 }
@@ -111,6 +112,7 @@ function OrderCard({ order, ledger, products, now, execute }: {
       const product = products.find(row => row.skuId === line.skuId)!;
       return <div className="r4-simple" key={line.skuId}>
         <strong>{product.name}</strong>
+        {line.planId && <small>彩华商业推广 · {line.planId} · v{line.planRevision}</small>}
         <p>下单 {line.units} · 已收 {line.receivedUnits} · 已取消 {line.cancelledUnits} · 未收 {remainingUnits(line)} {product.retailUnit}</p>
         {execute && isOpenOrder(order) && remainingUnits(line) > 0 &&
           <label className="r2-field">{product.name}本次数量（{product.retailUnit}）<input type="number" min="0" max={remainingUnits(line)} step="1"

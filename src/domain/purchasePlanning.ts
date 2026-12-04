@@ -71,7 +71,7 @@ export function coordinatePurchase(
   const minOrderPacks = product.minOrderPacks ?? 1;
   const capacity = options.capacity ?? (trial ? ledger.store.constraints.trialCapacityBySku?.[skuId] ?? ledger.store.constraints.trialCapacity
     : product.categoryId === '包装水' ? ledger.store.constraints.waterCapacity : null);
-  const budgetCents = trial ? ledger.store.constraints.trialBudgetCents : remainingPurchaseBudget(ledger, today);
+  const budgetCents = trial ? ledger.store.constraints.trialBudgetCentsBySku?.[skuId] ?? ledger.store.constraints.trialBudgetCents : remainingPurchaseBudget(ledger, today);
   const packPriceCents = options.packCostCents ?? product.packCostCents;
 
   const arrivals = openOrders(ledger.orders).flatMap(order => order.lines.filter(line => line.skuId === skuId)

@@ -1,4 +1,4 @@
-import type { ExternalPurchaseReport, InventoryConfirmation, InventoryReading, InventorySession, LocationId, SkuId, StoreId, Weather } from './types';
+import type { AuthorizationScope, ExternalPurchaseReport, InventoryConfirmation, InventoryReading, InventorySession, LocationId, SkuId, StoreId, Weather } from './types';
 
 export type InventoryCommand = { storeId: StoreId; sessionId: string } & (
   | { type: 'start-inventory'; scope: InventorySession['scope']; targetIds: (SkuId | LocationId)[] }
@@ -28,18 +28,33 @@ export type FulfillmentCommand = { storeId: StoreId } & (
   | { type: 'record-sale'; saleId: string; skuId: SkuId; units: number }
 );
 
+export type PlatformCommand =
+  | { type: 'draft-platform-plan'; resourceId: string; origin: 'opportunity' | 'resource'; planId?: string; revision?: number }
+  | { type: 'publish-platform-plan'; planId: string; revision: number; targetStores: StoreId[] }
+  | { type: 'withdraw-platform-plan'; planId: string; revision: number }
+  | { type: 'respond-platform-plan'; planId: string; revision: number; storeId: StoreId; action: 'view' | 'accept' | 'decline'; reason?: string };
+
+export type LearningCommand = { storeId: StoreId } & (
+  | { type: 'set-authorization'; scopes: AuthorizationScope[] }
+  | { type: 'record-trial-demand'; skuId: SkuId; capacity: number; budgetCents: number }
+  | { type: 'propose-trial-memory'; maxPacks: number; evaluationId?: string }
+  | { type: 'change-trial-memory'; memoryId: string; version: number; action: 'confirm' | 'correct' | 'withdraw'; maxPacks?: number }
+  | { type: 'review-trial'; taskId: string }
+);
+
 export type Command = { commandId: string } & (
   | { type: 'advance-clock'; targetTime: number }
   | { type: 'sync-book-stock'; storeId: StoreId; skuId: SkuId; units: number; observedAt: number }
   | InventoryCommand
   | DecisionCommand
   | FulfillmentCommand
+  | PlatformCommand | LearningCommand
   | { type: 'schedule-s05'; storeId: StoreId }
 );
 
 type EventMetadata = {
   eventId: string;
-  actor: 'simulation' | 'system' | 'owner';
+  actor: 'simulation' | 'system' | 'owner' | 'platform';
   occurredAt: number;
   recordedAt: number;
   entityRefs: string[];
@@ -55,6 +70,8 @@ export type BusinessEvent = EventMetadata & (
   | { type: 'fulfillment-recorded'; storeId: StoreId; payload: FulfillmentCommand & { resultIds: string[] } }
   | { type: 'simulation-scheduled'; storeId: StoreId; payload: { scenarioId: string; scheduledEventIds: string[] } }
   | { type: 'scheduled-event-skipped'; storeId: StoreId; payload: { reason: string; scheduledType: PendingEvent['type'] } }
+  | { type: 'platform-recorded'; storeId?: StoreId; payload: PlatformCommand & { planId: string; revision: number } }
+  | { type: 'learning-recorded'; storeId: StoreId; payload: LearningCommand }
 );
 
 export type PendingEvent = {

@@ -20,11 +20,13 @@ function quoteCart(cart: PurchaseCart, ledger: StoreLedger, state: BusinessState
     const selected = choices.filter(row => row.skuId === skuId && row.purchase);
     const product = state.products.find(row => row.skuId === skuId)!;
     const trial = selected.find(row => row.type === 'trial');
-    return coordinatePurchase(ledger, product, selected.flatMap(row => row.purchase!.demand), state.clock.now, {
+    const quote = coordinatePurchase(ledger, product, selected.flatMap(row => row.purchase!.demand), state.clock.now, {
       packs: cart.overrides[skuId], allowPause: cart.pauseExceptions.includes(skuId),
       maxPacks: typeof trial?.payload.maxPacks === 'number' ? trial.payload.maxPacks : undefined,
       packCostCents: trial?.purchase?.packPriceCents, leadDays: trial ? 1 : undefined,
     });
+    return typeof trial?.payload.planId === 'string' ? { ...quote, planId: trial.payload.planId,
+      planRevision: Number(trial.payload.planRevision), trialDays: Number(trial.payload.trialDays) } : quote;
   });
   const blockers = [...new Set(lines.flatMap(row => row.blockers))];
   const budget = remainingPurchaseBudget(ledger, simulationDay(state.clock.now));
@@ -32,7 +34,9 @@ function quoteCart(cart: PurchaseCart, ledger: StoreLedger, state: BusinessState
   const trialAmount = lines.filter(row => row.trial).reduce((sum, line) => sum + line.amountCents, 0);
   if (budget !== null && regularAmount > budget && !blockers.includes('超出可用预算')) blockers.push('超出可用预算');
   const trialBudget = ledger.store.constraints.trialBudgetCents;
-  if (trialBudget !== null && trialAmount > trialBudget) blockers.push('超出新品试卖预算');
+  const sharedTrialAmount = lines.filter(row => row.trial && ledger.store.constraints.trialBudgetCentsBySku?.[row.skuId] === undefined)
+    .reduce((sum, line) => sum + line.amountCents, 0);
+  if (trialBudget !== null && sharedTrialAmount > trialBudget) blockers.push('超出新品试卖预算');
   if (choices.length !== cart.linkedRecommendationIds.length) blockers.push('部分建议已变化，请重新选择');
   return {
     ...cart, lines, blockers, linkedRecommendationIds: choices.map(row => row.recommendationId),
@@ -191,8 +195,8 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
   const orders: Order[] = dates.map((date, index) => ({
     orderId: 'order-' + eventId + '-' + (index + 1), storeId, cartId: cart.cartId, status: 'confirmed', channel: 'platform',
     expectedAt: Math.max(now, Date.parse(date + 'T15:00:00+08:00')), confirmedAt: now,
-    lines: lines.filter(line => line.deliveryDate === date).map(({ skuId, packSize, units, packPriceCents, trial }) =>
-      ({ skuId, packSize, units, packPriceCents, trial, receivedUnits: 0, cancelledUnits: 0 })),
+    lines: lines.filter(line => line.deliveryDate === date).map(({ skuId, packSize, units, packPriceCents, trial, planId, planRevision, trialDays }) =>
+      ({ skuId, packSize, units, packPriceCents, trial, ...(planId && { planId, planRevision, trialDays }), receivedUnits: 0, cancelledUnits: 0 })),
   }));
   return result({
     ...ledger, orders: [...ledger.orders, ...orders], carts: replace({ ...cart, status: 'handed-off', version: cart.version + 1 }),

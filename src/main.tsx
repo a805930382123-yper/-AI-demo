@@ -103,11 +103,12 @@ function App() {
           const targetTime = Math.max(nextScheduled.dueAt, business.clock.now + 1);
           execute({ type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime });
         }}>推进至下一事件</button>}
-        <button className="button subtle small" onClick={exportData}>导出演示数据</button>
+        {mode === 'hub' && <button className="button subtle small" onClick={exportData}>导出演示数据</button>}
       </div>
       {notice && <p role="status" className="sim-status">{notice}</p>}
     </header>
-    <StoreFactView key={mode + storeId + viewRevision} view={mode} facts={facts} ledger={ledger} products={business.products} events={business.events} execute={execute} />
+    <StoreFactView key={mode + storeId + viewRevision} view={mode} facts={facts} ledger={ledger} business={business} execute={execute}
+      onStore={id => commit({ ...session, storeId: id })} />
   </>;
 }
 

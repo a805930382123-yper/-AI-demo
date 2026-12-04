@@ -1,6 +1,6 @@
 import type { BusinessState } from '../domain/businessState';
 import type { Command } from '../domain/events';
-import type { InventoryReading, StoreId } from '../domain/types';
+import type { AuthorizationScope, InventoryReading, StoreId } from '../domain/types';
 import { fixtureVersion, initialBusinessState } from '../fixtures/demo.ts';
 import { locationOptions } from '../fixtures/locations.ts';
 import { dispatchCommand } from './businessService.ts';
@@ -29,6 +29,44 @@ export function saveDemoSession(storage: Pick<Storage, 'setItem'>, session: Demo
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function parseOperationsCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
+  const { type, planId, revision, resourceId, origin } = input;
+  if (type === 'draft-platform-plan' && typeof resourceId === 'string' && (origin === 'opportunity' || origin === 'resource') &&
+    (planId === undefined || typeof planId === 'string') && (revision === undefined || typeof revision === 'number')) {
+    return { commandId, type, resourceId, origin, planId, revision };
+  }
+  const storeId = business.stores.find(row => row.store.storeId === input.storeId)?.store.storeId;
+  if (typeof planId === 'string' && typeof revision === 'number') {
+    const plan = { commandId, planId, revision };
+    if (type === 'withdraw-platform-plan') return { ...plan, type };
+    if (type === 'publish-platform-plan' && Array.isArray(input.targetStores)) {
+      const targetStores = input.targetStores.map(id => business.stores.find(row => row.store.storeId === id)?.store.storeId);
+      if (targetStores.every(id => id !== undefined)) return { ...plan, type, targetStores };
+    }
+    const { action, reason } = input;
+    if (type === 'respond-platform-plan' && storeId && (action === 'view' || action === 'accept' || action === 'decline') &&
+      (reason === undefined || typeof reason === 'string')) return { ...plan, storeId, type, action, reason };
+  }
+  if (!storeId) return null;
+  const base = { commandId, storeId };
+  if (type === 'set-authorization' && Array.isArray(input.scopes) && input.scopes.every(value =>
+    value === 'operations' || value === 'ledger' || value === 'purchase' || value === 'onboarding')) return { ...base, type, scopes: input.scopes as AuthorizationScope[] };
+  const { capacity, budgetCents, maxPacks, evaluationId, memoryId, version, action, taskId } = input;
+  if (type === 'record-trial-demand' && typeof capacity === 'number' && typeof budgetCents === 'number') {
+    const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;
+    if (skuId) return { ...base, type, skuId, capacity, budgetCents };
+  }
+  if (type === 'propose-trial-memory' && typeof maxPacks === 'number' && (evaluationId === undefined || typeof evaluationId === 'string')) {
+    return { ...base, type, maxPacks, evaluationId };
+  }
+  if (type === 'change-trial-memory' && typeof memoryId === 'string' && typeof version === 'number' &&
+    (action === 'confirm' || action === 'correct' || action === 'withdraw') && (maxPacks === undefined || typeof maxPacks === 'number')) {
+    return { ...base, type, memoryId, version, action, maxPacks };
+  }
+  if (type === 'review-trial' && typeof taskId === 'string') return { ...base, type, taskId };
+  return null;
 }
 
 function parseFulfillmentCommand(input: Record<string, unknown>, business: BusinessState, commandId: string): Command | null {
@@ -164,7 +202,7 @@ export function loadDemoSession(storage: Pick<Storage, 'getItem'>): DemoSession 
         units: input.units, observedAt: input.observedAt };
     } else {
       command = parseInventoryCommand(input, business, input.commandId) ?? parseDecisionCommand(input, business, input.commandId) ??
-        parseFulfillmentCommand(input, business, input.commandId);
+        parseFulfillmentCommand(input, business, input.commandId) ?? parseOperationsCommand(input, business, input.commandId);
     }
     if (!command) return fresh;
     let result = dispatchCommand(business, command);

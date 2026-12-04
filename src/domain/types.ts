@@ -4,6 +4,7 @@ export type LocationId = `LOC-${string}`;
 export type DataQuality = 'effective' | 'estimated' | 'pending' | 'stale' | 'unknown';
 export type FactSource = 'erp' | 'inventory' | 'receipt' | 'purchase' | 'pos' | 'shelf-transfer' | 'owner' | 'missing';
 export type View = 'mobile' | 'hub' | 'admin';
+export type AuthorizationScope = 'operations' | 'ledger' | 'purchase' | 'onboarding';
 
 export interface Store {
   storeId: StoreId;
@@ -21,10 +22,11 @@ export interface Store {
     safetyUnitsBySku?: Partial<Record<SkuId, number>>;
     leadDaysBySku?: Partial<Record<SkuId, number>>;
     trialBudgetCents: number | null;
+    trialBudgetCentsBySku?: Partial<Record<SkuId, number>>;
     trialCapacity: number | null;
     trialCapacityBySku?: Partial<Record<SkuId, number>>;
   };
-  authorization: ('operations' | 'ledger' | 'purchase' | 'onboarding')[];
+  authorization: AuthorizationScope[];
 }
 
 export interface Product {
@@ -143,6 +145,9 @@ export interface PurchaseLine {
   units: number;
   packPriceCents: number;
   trial?: boolean;
+  planId?: string;
+  planRevision?: number;
+  trialDays?: number;
 }
 
 export type DemandKind = 'daily' | 'holiday' | 'trial';
@@ -295,8 +300,21 @@ export interface PlatformPlan {
   end: string;
   targetStores: StoreId[];
   revision: number;
+  origin: 'opportunity' | 'resource';
+  matches: PlatformMatch[];
   status: 'draft' | 'published' | 'running' | 'ended' | 'withdrawn' | 'expired';
-  responses: { storeId: StoreId; status: 'unseen' | 'viewed' | 'accepted' | 'declined' | 'running' | 'ended'; occurredAt: number; reason?: string }[];
+  responses: { storeId: StoreId; status: 'unseen' | 'viewed' | 'accepted' | 'declined'; occurredAt: number; eventId: string;
+    viewedEventId?: string; reason?: string }[];
+}
+
+export interface PlatformMatch {
+  storeId: StoreId;
+  status: 'eligible' | 'pending' | 'excluded';
+  reason: string;
+  evidenceRefs: string[];
+  demandCount?: number;
+  median?: number;
+  packs?: number;
 }
 
 export interface Memory {
@@ -324,6 +342,17 @@ export interface Evaluation {
   expected?: number;
   status: 'observing' | 'ready' | 'evaluated' | 'insufficient';
   evidenceRefs: string[];
+  trial?: TrialMetrics;
+}
+
+export interface TrialMetrics {
+  received: number;
+  sold: number;
+  remaining: number;
+  revenueCents: number;
+  grossProfitCents: number;
+  remainingCostCents: number;
+  sellThrough: number | null;
 }
 
 export interface HistoricalPurchase {

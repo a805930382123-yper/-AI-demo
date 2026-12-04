@@ -1,11 +1,13 @@
 import { BatteryFull, Store, Wifi } from 'lucide-react';
 import { useState } from 'react';
-import type { BusinessEvent } from '../domain/events';
-import type { DataQuality, FactSource, InventoryFact, Product, SkuId, StoreLedger, View } from '../domain/types';
+import type { BusinessState } from '../domain/businessState';
+import type { DataQuality, FactSource, InventoryFact, SkuId, StoreId, StoreLedger, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
 import DecisionBoard from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
+import OperationsWorkbench from './OperationsWorkbench';
+import { HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
 import TaskCenter from './TaskCenter';
 import './store-facts.css';
 
@@ -30,13 +32,21 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
   </>;
 }
 
-const navigation = { ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作', tasks: '任务中心' };
+const navigation = { ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作', tasks: '任务中心', campaigns: '门店活动',
+  preferences: '记忆与授权', operations: '运营工作台', trace: '业务追溯' };
 
-export default function StoreFactView({ view, facts, ledger, products, events, execute }: {
-  view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; execute: ExecuteCommand;
+export default function StoreFactView({ view, facts, ledger, business, execute, onStore }: {
+  view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; business: BusinessState; execute: ExecuteCommand;
+  onStore: (storeId: StoreId) => void;
 }) {
   const [section, setSection] = useState<keyof typeof navigation>('ledger');
+  const [initialCart, setInitialCart] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const { products, events } = business;
+  const showFullTasks = facts.canSeeOperations && facts.canSeeLedger;
+  const visible = { ledger: true, count: view === 'mobile', diagnosis: facts.canSeeLedger,
+    actions: facts.canSeeLedger && facts.canSeePurchase, tasks: showFullTasks || facts.canSeePurchase, campaigns: view === 'mobile',
+    preferences: view === 'mobile', operations: view === 'admin', trace: view === 'hub' };
   const onVerify = (skuId: SkuId) => {
     const current = ledger.sessions.find(row => row.status === 'draft' && row.scope === 'focus' && row.targetIds.length === 1 && row.targetIds[0] === skuId);
     const sessionId = current?.sessionId ?? startCount(execute, ledger.store.storeId, 'focus', [skuId]);
@@ -50,7 +60,7 @@ export default function StoreFactView({ view, facts, ledger, products, events, e
             `有效库存覆盖 ${facts.effectiveCount}/${facts.assortmentCount}`}
         </p>}
       </div>
-      {!facts.canSeeLedger && <p className="fact-empty">门店授权查看采购记录与建档状态。{ledger.assortment.some(row => row.status === 'active' || row.status === 'trial') ? '货盘正在建档。' : '经营货盘待建档。'}</p>}
+      {!facts.canSeeLedger && <p className="fact-empty">经营货盘未授权。{facts.canSeeOnboarding && (ledger.assortment.some(row => row.status === 'active' || row.status === 'trial') ? '货盘正在建档。' : '经营货盘待建档。')}</p>}
       {facts.canSeeLedger && !facts.rows.length && <p className="fact-empty">暂无已建档商品。</p>}
       {facts.rows.map(row => {
         const { skuId, name, retailUnit, packSize } = row.product;
@@ -100,20 +110,22 @@ export default function StoreFactView({ view, facts, ledger, products, events, e
       <time dateTime={new Date(facts.clock).toISOString()}>模拟时间 {formatSimulationTime(facts.clock)}</time>
     </header>
     <nav className="fact-navigation" aria-label="货盘工具">
-      {(Object.entries(navigation) as [keyof typeof navigation, string][]).filter(([key]) => key === 'ledger' ||
-        (facts.canSeeLedger && (key !== 'count' || view === 'mobile')) ||
-        (key === 'tasks' && view === 'admin' && facts.store.authorization.includes('purchase'))).map(([key, title]) =>
-        <button key={key} className="button subtle small" aria-pressed={section === key} onClick={() => setSection(key)}>{title}</button>)}
+      {(Object.entries(navigation) as [keyof typeof navigation, string][]).filter(([key]) => visible[key]).map(([key, title]) =>
+        <button key={key} className="button subtle small" aria-pressed={section === key} onClick={() => { setInitialCart(false); setSection(key); }}>{title}</button>)}
     </nav>
     <div className="fact-body" key={section}>
       {section === 'ledger' && ledgerPanel}
       {section === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock} />}
       {section === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} onVerify={view === 'mobile' ? onVerify : undefined} />}
-      {section === 'actions' && <DecisionBoard ledger={ledger} products={products} now={facts.clock}
+      {section === 'actions' && <DecisionBoard ledger={ledger} products={products} now={facts.clock} initialCart={initialCart}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined} />}
       {section === 'tasks' && <TaskCenter ledger={ledger} products={products} events={events} now={facts.clock}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined}
-        onSuggestions={facts.canSeeLedger ? () => setSection('actions') : undefined} limited={!facts.canSeeLedger} />}
+        onSuggestions={visible.actions ? () => setSection('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} />}
+      {section === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} onPurchase={() => { setInitialCart(true); setSection('actions'); }} />}
+      {section === 'preferences' && <StorePreferences state={business} ledger={ledger} execute={execute} />}
+      {section === 'operations' && <OperationsWorkbench state={business} execute={execute} onStore={id => { onStore(id); setSection('ledger'); }} />}
+      {section === 'trace' && <HubTrace state={business} ledger={ledger} />}
     </div>
   </>;
 

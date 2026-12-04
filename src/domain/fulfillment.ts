@@ -94,9 +94,10 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
       source: 'pos', observedAt: now, updatedAt: now, ledgerVersion: version, eventId },
     positions: stock.positions.map(row => row.quantity === null ? row :
       { ...row, quantity: null, quality: 'stale', updatedAt: now, ledgerVersion: version, eventId }) };
+    const trialLine = ledger.orders.find(row => row.orderId === trial?.payload.orderId)?.lines.find(line => line.skuId === skuId);
     return effect({ ...ledger, ledgerVersion: version, inventory: ledger.inventory.map(row => row === stock ? next : row),
       sales: [...ledger.sales, { eventId: saleId, date, storeId: ledger.store.storeId, skuId, units, source: 'simulation',
-        revenueCents: units * product.retailPriceCents, costCents: Math.round(units * product.packCostCents / product.packSize),
+        revenueCents: units * product.retailPriceCents, costCents: Math.round(units * (trialLine?.packPriceCents ?? product.packCostCents) / product.packSize),
         trialTaskId: trial?.taskId,
       }] }, saleId);
   }
@@ -234,6 +235,7 @@ export function trialTasks(ledger: StoreLedger, orders: Order[], now: number): T
     status: 'waiting', dueAt: order.expectedAt, createdAt: now, dependencies: [order.orderId], resultRefs: [],
     linkedRecommendationIds: ledger.carts.find(row => row.cartId === order.cartId)?.linkedRecommendationIds ?? [],
     linkedIssueIds: [], evidenceRefs: [order.orderId],
-    payload: { orderId: order.orderId, skuId: line.skuId, plannedUnits: line.units, trialDays: 7 },
+    payload: { orderId: order.orderId, skuId: line.skuId, plannedUnits: line.units, trialDays: line.trialDays ?? 7,
+      ...(line.planId && { planId: line.planId, planRevision: line.planRevision ?? 1 }) },
   })));
 }

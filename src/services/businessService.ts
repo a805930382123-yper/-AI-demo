@@ -5,6 +5,8 @@ import { changeDecision, refreshDecisionState } from '../domain/decisionCommands
 import { refreshIssues } from '../domain/diagnosis.ts';
 import { changeFulfillment, isOpenOrder, remainingUnits } from '../domain/fulfillment.ts';
 import { updateInventorySession } from '../domain/inventory.ts';
+import { changeLearning } from '../domain/learning.ts';
+import { changePlatform } from '../domain/platform.ts';
 import { recordVerificationResult, startInventoryTask } from '../domain/taskWorkflow.ts';
 import { locationOptions } from '../fixtures/locations.ts';
 import { prepareWaterHoliday, waterHolidayScenario } from '../fixtures/simulation.ts';
@@ -105,6 +107,30 @@ export function dispatchCommand(state: BusinessState, command: Command): Command
         ...metadata, type: 'simulation-scheduled', actor: 'simulation', storeId: command.storeId, occurredAt: now, entityRefs: [waterHolidayScenario],
         payload: { scenarioId: waterHolidayScenario, scheduledEventIds: pending.map(row => row.eventId) },
       });
+    }
+    case 'draft-platform-plan':
+    case 'publish-platform-plan':
+    case 'withdraw-platform-plan':
+    case 'respond-platform-plan': {
+      const changed = changePlatform(state, command, eventId);
+      if ('reason' in changed) return { status: 'rejected', state, events: [], reason: changed.reason };
+      const storeId = command.type === 'respond-platform-plan' ? command.storeId : undefined;
+      const { planId, revision } = changed.plan;
+      return addEvent(changed.state, { ...metadata, type: 'platform-recorded', storeId, actor: storeId ? 'owner' : 'platform', occurredAt: now,
+        entityRefs: [planId, ...(storeId ? [storeId] : []), ...changed.entityRefs], payload: { ...command, planId, revision } });
+    }
+    case 'set-authorization':
+    case 'record-trial-demand':
+    case 'propose-trial-memory':
+    case 'change-trial-memory':
+    case 'review-trial': {
+      const ledger = state.stores.find(row => row.store.storeId === command.storeId);
+      if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
+      const changed = changeLearning(ledger, state, command, eventId);
+      if ('reason' in changed) return { status: 'rejected', state, events: [], reason: changed.reason };
+      const next = refreshDecisionState(refreshIssues(changed.ledger, state.products, now), state);
+      return addEvent({ ...state, stores: state.stores.map(row => row === ledger ? next : row) }, { ...metadata, type: 'learning-recorded',
+        actor: 'owner', occurredAt: now, storeId: command.storeId, entityRefs: [command.storeId, ...changed.entityRefs], payload: command });
     }
     case 'sync-book-stock': {
       const { storeId, skuId, units, observedAt } = command;

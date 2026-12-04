@@ -103,7 +103,7 @@ export function refreshIssues(ledger: StoreLedger, products: Product[], now: num
       issues.push({ ...signal, issueId, storeId: store.storeId, diagnosisScopes, status: verified ? 'confirmed' : 'pending', openedAt: now, updatedAt: now });
     }
   }
-  return { ...ledger, issues: issues.map(issue => activeStatus(issue) && issue.status !== 'follow-up' && !current.has(issue.issueId) && !insufficient.has(issue.type + '/' + issue.subjectKey) ?
+  return { ...ledger, issues: issues.map(issue => activeStatus(issue) && issue.type !== 'category-opportunity' && issue.status !== 'follow-up' && !current.has(issue.issueId) && !insufficient.has(issue.type + '/' + issue.subjectKey) ?
     { ...issue, status: 'resolved', updatedAt: now } : issue) };
 }
 

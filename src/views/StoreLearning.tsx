@@ -1,0 +1,188 @@
+import { useState } from 'react';
+import type { BusinessState } from '../domain/businessState';
+import { trialEvaluation } from '../domain/learning';
+import { matchResource } from '../domain/platform';
+import type { AuthorizationScope, Memory, SkuId, StoreLedger } from '../domain/types';
+import { platformStorePlans } from '../selectors/operations';
+import { formatSimulationTime } from '../selectors/storeFacts';
+import type { ExecuteCommand } from './InventoryWorkbench';
+import { money, operationsId } from './OperationsWorkbench';
+
+const permissions: Record<AuthorizationScope, string> = { operations: '运营活动与复盘', ledger: '经营货盘与诊断', purchase: '采购与收货', onboarding: '门店建档状态' };
+const memoryState = { candidate: '待明确确认', active: '已生效', corrected: '历史版本', withdrawn: '已撤回', expired: '已失效' };
+
+export function StoreCampaigns({ state, ledger, execute, onPurchase }: {
+  state: BusinessState; ledger: StoreLedger; execute: ExecuteCommand; onPurchase: () => void;
+}) {
+  const plans = platformStorePlans(state, ledger);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  return <section aria-label="门店活动">
+    <div className="fact-overview"><h2>门店活动</h2></div>
+    {!plans.length && <p className="fact-empty">暂无本店可查看的彩华计划。</p>}
+    {plans.map(({ plan, response, open }) => {
+      const resource = state.resources.find(row => row.resourceId === plan.resourceId)!;
+      const key = `${plan.planId}/${plan.revision}`;
+      const respond = (action: 'view' | 'accept' | 'decline') => execute({ type: 'respond-platform-plan', planId: plan.planId, revision: plan.revision,
+        storeId: ledger.store.storeId, action, reason: action === 'decline' ? reasons[key] : undefined, commandId: operationsId() });
+      return <article className="r4-panel" key={key} data-store-plan={key}>
+        <h3>{resource.name}</h3><p>彩华商业推广 · {resource.trialDays ?? 7} 天 · v{plan.revision}</p>
+        <small>{plan.planId} · {plan.start} 至 {plan.end}</small>
+        {!open && <p>{plan.status === 'withdrawn' ? '该版本已撤回' : '该版本已停止接收响应'}</p>}
+        {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond('view')}>查看计划</button>}
+        {response.status !== 'unseen' && <p>{resource.conditions}{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>}
+        {response.status === 'viewed' && open && <>
+          <label className="r2-field">拒绝原因（选填）<input maxLength={400} value={reasons[key] ?? ''} onChange={event => setReasons({ ...reasons, [key]: event.target.value })} /></label>
+          <div className="r2-tabs"><button className="button primary small" onClick={() => respond('accept')}>采纳此计划</button>
+            <button className="button secondary small" onClick={() => respond('decline')}>拒绝此计划</button></div>
+        </>}
+        {response.status === 'accepted' && <><p>已采纳</p>{resource.initialPacks && <button className="button secondary small" onClick={onPurchase}>前往采购草稿</button>}</>}
+        {response.status === 'declined' && <p>已拒绝{response.reason && ` · ${response.reason}`}</p>}
+      </article>;
+    })}
+    <TrialReviews ledger={ledger} state={state} execute={execute} />
+  </section>;
+}
+
+export function TrialReviews({ state, ledger, execute }: { state: BusinessState; ledger: StoreLedger; execute?: ExecuteCommand }) {
+  const tasks = ledger.tasks.filter(row => row.type === 'trial');
+  return <section aria-label="试卖复盘">
+    <h3>试卖复盘</h3>
+    {!tasks.length && <p className="fact-empty">暂无试卖任务。</p>}
+    {tasks.map(task => {
+      const evaluation = trialEvaluation(ledger, task, state.clock.now);
+      const trial = evaluation.trial;
+      const status = { observing: '观察中', ready: '待复盘', evaluated: '已复盘', insufficient: '数据不足' }[evaluation.status];
+      return <details className="r4-panel" key={task.taskId} data-evaluation-status={evaluation.status}>
+        <summary><strong>{state.products.find(row => row.skuId === task.payload.skuId)?.name}试卖</strong><span>{status}</span></summary>
+        <p>任务 {task.taskId} · {task.status}</p>
+        <p>{formatSimulationTime(evaluation.observationWindow.startsAt)} 至 {formatSimulationTime(evaluation.observationWindow.endsAt)}</p>
+        {trial && <dl className="r5-metrics">
+          {Object.entries({ 实收: trial.received, 已售: trial.sold, 余货: trial.remaining, 售罄率: `${Math.round((trial.sellThrough ?? 0) * 100)}%`,
+            销售收入: money(trial.revenueCents), 已售毛利: money(trial.grossProfitCents), 余货成本: money(trial.remainingCostCents) }).map(([name, value]) =>
+            <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+        </dl>}
+        {evaluation.expected !== undefined && trial?.sellThrough !== null && trial?.sellThrough !== undefined &&
+          <p>目标 {evaluation.expected * 100}% · {trial.sellThrough >= evaluation.expected ? '达成' : '未达成'}</p>}
+        <p>{evaluation.metricDefinition}</p>
+        <small>{evaluation.evidenceRefs.join(' · ')}</small>
+        {execute && evaluation.status === 'ready' && <button className="button primary small" onClick={() => execute({ type: 'review-trial',
+          storeId: ledger.store.storeId, taskId: task.taskId, commandId: operationsId() })}>确认试卖复盘</button>}
+      </details>;
+    })}
+  </section>;
+}
+
+export function StorePreferences({ state, ledger, execute }: { state: BusinessState; ledger: StoreLedger; execute?: ExecuteCommand }) {
+  const { storeId } = ledger.store;
+  const [max, setMax] = useState('1');
+  const [basis, setBasis] = useState('');
+  const [demandSku, setDemandSku] = useState<SkuId>('SKU-009');
+  const [capacity, setCapacity] = useState('30');
+  const [budget, setBudget] = useState('150');
+  const [edit, setEdit] = useState<{ memoryId: string; value: string }>();
+  const trialProducts = state.products.filter(product => state.resources.some(resource => resource.initialPacks && resource.skuIds.includes(product.skuId)));
+  const change = (memory: Memory, action: 'confirm' | 'correct' | 'withdraw', maxPacks?: number) => execute?.({ type: 'change-trial-memory', storeId,
+    memoryId: memory.memoryId, version: memory.version, action, maxPacks, commandId: operationsId() });
+  return <section aria-label="门店记忆与授权">
+    <h3>首次试卖约束</h3>
+    {execute && <div className="r4-panel">
+      <label className="r2-field">新品首次试卖上限（箱）<input type="number" min="0" step="1" value={max} onChange={event => setMax(event.target.value)} /></label>
+      <label className="r2-field">关联复盘（选填）<select value={basis} onChange={event => setBasis(event.target.value)}>
+        <option value="">店主直接提出</option>{ledger.evaluations.map(row => <option key={row.evaluationId} value={row.evaluationId}>{row.taskId}</option>)}
+      </select></label>
+      <button className="button secondary small" disabled={!max || !Number.isSafeInteger(Number(max)) || Number(max) < 0} onClick={() =>
+        execute({ type: 'propose-trial-memory', storeId, maxPacks: Number(max), evaluationId: basis || undefined, commandId: operationsId() })}>新增候选记忆</button>
+    </div>}
+    {!ledger.memories.length && <p className="fact-empty">暂无门店记忆。</p>}
+    {[...ledger.memories].reverse().map(row => <details className="r4-panel" key={`${row.memoryId}/${row.version}`} data-memory-status={row.status}>
+      <summary><strong>首次试卖最多 {row.value} 箱 · v{row.version}</strong><span>{memoryState[row.status]}</span></summary>
+      <p>{row.memoryId} · {row.scope}</p>
+      {row.confirmedAt !== undefined && <p>确认时间 {formatSimulationTime(row.confirmedAt)}</p>}
+      <small>{row.sourceRefs.join(' · ')}</small>
+      {execute && <div className="r2-tabs">
+        {row.status === 'candidate' && <button className="button primary small" onClick={() => change(row, 'confirm')}>确认长期约束</button>}
+        {row.status === 'active' && <button className="button secondary small" onClick={() => setEdit({ memoryId: row.memoryId, value: String(row.value) })}>纠正箱数</button>}
+        {['active', 'candidate'].includes(row.status) && <button className="button subtle small" onClick={() => change(row, 'withdraw')}>撤回记忆</button>}
+      </div>}
+      {execute && row.status === 'active' && edit?.memoryId === row.memoryId && <>
+        <label className="r2-field">纠正后的箱数<input type="number" min="0" step="1" value={edit.value} onChange={event => setEdit({ ...edit, value: event.target.value })} /></label>
+        <button className="button primary small" disabled={!edit.value || !Number.isSafeInteger(Number(edit.value)) || Number(edit.value) < 0} onClick={() => {
+          if (change(row, 'correct', Number(edit.value))) setEdit(undefined);
+        }}>确认纠正</button>
+      </>}
+    </details>)}
+    <h3>商品需求与试卖空间</h3>
+    {ledger.demandSignals.filter(row => row.skuId).map(row => <p key={row.signalId}>{state.products.find(product => product.skuId === row.skuId)?.name} · 已确认需求 · {row.signalId}</p>)}
+    {execute && <div className="r4-panel">
+      <label className="r2-field">顾客需求商品<select value={demandSku} onChange={event => setDemandSku(trialProducts.find(row => row.skuId === event.target.value)!.skuId)}>
+        {trialProducts.map(row => <option key={row.skuId} value={row.skuId}>{row.name}</option>)}
+      </select></label>
+      <label className="r2-field">独立预留空间（瓶）<input type="number" min="0" step="1" value={capacity} onChange={event => setCapacity(event.target.value)} /></label>
+      <label className="r2-field">单次试卖预算（元）<input type="number" min="0" step="0.01" value={budget} onChange={event => setBudget(event.target.value)} /></label>
+      <button className="button primary small" disabled={!capacity || !budget} onClick={() => execute({ type: 'record-trial-demand', storeId, skuId: demandSku,
+        capacity: Number(capacity), budgetCents: Math.round(Number(budget) * 100), commandId: operationsId() })}>确认顾客需求和约束</button>
+    </div>}
+    <h3>彩华模拟授权</h3>
+    {Object.entries(permissions).map(([id, name]) => {
+      const scope = id as AuthorizationScope;
+      const checked = ledger.store.authorization.includes(scope);
+      return <label className="r2-check" key={id}><input type="checkbox" checked={checked} disabled={!execute} onChange={event => execute?.({
+        type: 'set-authorization', storeId, scopes: event.target.checked ? [...ledger.store.authorization, scope] : ledger.store.authorization.filter(value => value !== scope),
+        commandId: operationsId(),
+      })} />{name}</label>;
+    })}
+  </section>;
+}
+
+export function HubTrace({ state, ledger }: { state: BusinessState; ledger: StoreLedger }) {
+  const storeId = ledger.store.storeId;
+  const plans = state.plans.filter(plan => plan.matches.some(match => match.storeId === storeId));
+  const events = state.events.filter(event => event.type === 'clock-advanced' || ('storeId' in event && event.storeId === storeId) ||
+    (event.type === 'platform-recorded' && event.storeId === undefined && plans.some(plan => plan.planId === event.payload.planId && plan.revision === event.payload.revision)));
+  return <section aria-label="经营业务追溯">
+    <div className="fact-overview"><h2>经营业务追溯</h2><p>{storeId} · 货盘版本 {ledger.ledgerVersion} · {ledger.store.dataSources.join('、')}</p></div>
+    <details className="r4-panel"><summary>门店档案和约束</summary>
+      <p>{ledger.store.name} · {ledger.store.format} · {ledger.store.region} · {ledger.store.areaM2} ㎡</p>
+      <p>日常采购预算 {ledger.store.constraints.purchaseBudgetCents === null ? '待核验' : money(ledger.store.constraints.purchaseBudgetCents)} ·
+        试卖单次预算 {ledger.store.constraints.trialBudgetCents === null ? '待核验' : money(ledger.store.constraints.trialBudgetCents)}</p>
+      {ledger.inventory.map(row => <p key={row.skuId}>{row.skuId} · {row.total.quality} · {row.total.source} · {row.total.quantity ?? '未知'} · {row.total.eventId}</p>)}
+    </details>
+    <details className="r4-panel"><summary>经营问题池 · {ledger.issues.length}</summary>
+      {ledger.issues.map(issue => <div className="r4-simple" key={issue.issueId}><strong>{issue.title} · {issue.status}</strong>
+        <p>{issue.detail}</p><small>{[issue.issueId, ...issue.evidenceRefs].join(' · ')}</small></div>)}
+    </details>
+    <details className="r4-panel"><summary>建议计算与版本 · {ledger.recommendations.length}</summary>
+      {[...ledger.recommendations].reverse().map(row => <details className="r4-panel" key={row.recommendationId} data-trace-recommendation={row.recommendationId}>
+        <summary>{row.title} · v{row.revision} · {row.status}</summary>
+        <p>{row.payload.planId ? '彩华商业推广' : 'AI 自主经营建议'} · {row.ruleVersion} · 档案 v{row.dataVersion} · {row.confidence}</p>
+        {row.rationale.map(text => <p key={text}>{text}</p>)}
+        {row.purchase && <p>需求 {row.purchase.demandUnits} · 可售 {row.purchase.saleableUnits} · 在途 {row.purchase.incomingUnits} ·
+          预留 {row.purchase.reservedUnits} · 净缺口 {row.purchase.netUnits} · 箱规 {row.purchase.packSize} · 最终 {row.purchase.recommendedPacks} 箱 · {money(row.purchase.amountCents)}</p>}
+        {row.purchase?.blockers.length ? <p>{row.purchase.blockers.join('、')}</p> : null}
+        {row.decision && <p>店主决策 {formatSimulationTime(row.decision.at)} {row.decision.reason} {row.decision.selectedPacks !== undefined && `选择 ${row.decision.selectedPacks} 箱`}</p>}
+        {row.memoryRefs.length > 0 && <p>实际记忆引用 {row.memoryRefs.join('、')}</p>}
+        <small>{[row.recommendationId, row.supersedes, ...row.linkedIssueIds, ...row.evidenceRefs].filter(Boolean).join(' · ')}</small>
+      </details>)}
+    </details>
+    <details className="r4-panel"><summary>资源适配与计划版本</summary>
+      {state.resources.filter(row => row.initialPacks || row.expansion === 'P2').map(resource => {
+        const match = matchResource(state, resource).find(row => row.storeId === storeId);
+        return <div className="r4-simple" key={resource.resourceId}><strong>{resource.name} · {resource.resourceId}</strong>
+          <p>{match?.reason}</p><small>{match?.evidenceRefs.join(' · ')}</small></div>;
+      })}
+      {plans.map(plan => <p key={`${plan.planId}/${plan.revision}`}>{plan.planId} · v{plan.revision} · {plan.status} · {plan.responses.find(row => row.storeId === storeId)?.status ?? '未触达'}</p>)}
+    </details>
+    <details className="r4-panel"><summary>任务轨迹 · {ledger.tasks.length}</summary>
+      {ledger.tasks.map(task => <div className="r4-simple" key={task.taskId}><strong>{task.type} · {task.taskId} · {task.status}</strong>
+        {task.payload.orderId && <p>关联订单 {task.payload.orderId}</p>}<small>{[...task.linkedRecommendationIds, ...task.dependencies, ...task.resultRefs].join(' · ')}</small></div>)}
+    </details>
+    <details className="r4-panel"><summary>业务事件时间线 · {events.length}</summary>
+      {[...events].reverse().map(event => <div className="r4-simple" key={event.eventId}>
+        <strong>{formatSimulationTime(event.occurredAt)} · {'type' in event.payload ? event.payload.type : event.type}</strong>
+        <small>{[event.eventId, ...event.entityRefs].join(' · ')}</small>
+      </div>)}
+    </details>
+    <StorePreferences state={state} ledger={ledger} />
+    <TrialReviews state={state} ledger={ledger} />
+  </section>;
+}

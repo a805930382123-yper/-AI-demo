@@ -14,6 +14,8 @@ export function selectStoreFacts(state: BusinessState, storeId: StoreId, view: V
   const { store, inventory, assortment, orders, sales, locations } = ledger;
   const canSeeLedger = view !== 'admin' || store.authorization.includes('ledger');
   const canSeePurchase = view !== 'admin' || store.authorization.includes('purchase');
+  const canSeeOperations = view !== 'admin' || store.authorization.includes('operations');
+  const canSeeOnboarding = view !== 'admin' || store.authorization.includes('onboarding');
   const confirmed = assortment.filter(row => row.status === 'active' || row.status === 'trial');
   const effectiveCount = confirmed.filter(row => inventory.some(item =>
     item.skuId === row.skuId && item.total.quality === 'effective' && item.total.quantity !== null)).length;
@@ -47,6 +49,6 @@ export function selectStoreFacts(state: BusinessState, storeId: StoreId, view: V
         batches: item?.batches ?? [],
       };
     }) : [],
-    canSeeLedger,
+    canSeeLedger, canSeePurchase, canSeeOperations, canSeeOnboarding,
   };
 }

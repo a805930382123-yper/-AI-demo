@@ -94,16 +94,16 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
   </details>;
 }
 
-export default function DecisionBoard({ ledger, products, now, execute, onVerify }: {
+export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialCart = false }: {
   ledger: StoreLedger; products: Product[]; now: number;
-  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void;
+  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; initialCart?: boolean;
 }) {
-  const [section, setSection] = useState<keyof typeof labels>('replenish');
+  const [section, setSection] = useState<keyof typeof labels>(initialCart ? 'cart' : 'replenish');
   const owner = execute !== undefined;
   const currentCart = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
   const cartRecommendationIds = new Set(currentCart?.linkedRecommendationIds);
   const orderRank = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
-  const recommendations = (section === 'cart' ? [] : ledger.recommendations.filter(row => row.status === 'pending' && groups[section].includes(row.type)))
+  const recommendations = (section === 'cart' ? [] : ledger.recommendations.filter(row => row.status === 'pending' && !row.payload.planId && groups[section].includes(row.type)))
     .sort((a, b) => orderRank[a.priority] - orderRank[b.priority]);
   return <section aria-label="经营动作">
     <div className="fact-overview"><h2>{owner ? '经营动作' : '决策与采购'}</h2></div>
@@ -169,6 +169,7 @@ export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; 
             commandId: newCommandId() });
           return <div key={line.skuId} className="r3-record" data-cart-sku={line.skuId}>
             <strong>{product.name} · {line.orderPacks} 箱</strong><p>规则建议 {line.recommendedPacks} 箱</p>
+            {line.planId && <p>彩华商业推广 · {line.planId} · v{line.planRevision}</p>}
             {execute && cart.status === 'editing' && <Quantity item={{ name: product.name, unit: '箱' }} qty={line.orderPacks} minimum={0} maximum={9999} update={packs => {
               if (packs !== line.orderPacks) edit(packs);
             }} />}

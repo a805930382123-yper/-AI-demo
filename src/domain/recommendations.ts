@@ -1,7 +1,8 @@
 import type { BusinessState } from './businessState';
 import { dayMs, historicalWindow } from './dates.ts';
 import { coordinatePurchase, dateAfter, regularDemand } from './purchasePlanning.ts';
-import type { DemandDay, Product, Recommendation, RecommendationKind, StoreLedger } from './types';
+import { trialInputs } from './trialContext.ts';
+import type { DemandDay, Issue, Product, Recommendation, RecommendationKind, StoreLedger } from './types';
 
 const ruleVersion = 'retail-rules-3.1';
 
@@ -11,6 +12,7 @@ export function refreshRecommendations(ledger: StoreLedger, state: Pick<Business
   const now = state.clock.now;
   const { firstDay, today } = historicalWindow(now);
   const candidates: Candidate[] = [];
+  const opportunities: Issue[] = [];
   const open = ledger.issues.filter(issue => issue.status !== 'resolved' && issue.status !== 'excluded');
   const { store } = ledger;
   const base = (product: Product, type: RecommendationKind, title: string, unique: string = product.skuId): Candidate => ({
@@ -107,31 +109,25 @@ export function refreshRecommendations(ledger: StoreLedger, state: Pick<Business
     if (!ledger.assortmentComplete || inStore || assortment?.status === 'historical') continue;
     const resource = state.resources.find(row => row.status === 'available' && row.trialDays && row.skuIds.includes(skuId)) ??
       state.resources.find(row => row.status === 'available' && row.initialPacks && row.skuIds.includes(skuId));
-    const signals = ledger.demandSignals.filter(row => row.confirmed && row.categoryId === product.categoryId &&
-      (row.skuId === skuId || (!row.skuId && !resource?.requiresSkuDemand)));
-    if (!resource || !signals.length || (resource.start && resource.start > today) || (resource.end && resource.end < today)) continue;
-    const peers = state.peerSamples.flatMap(row => row.observations.filter(item => item.skuId === skuId && item.operated && item.quality === 'effective' && item.weeklyUnits !== null)
-      .map(item => ({ sampleId: row.sampleId, units: item.weeklyUnits! }))).sort((a, b) => a.units - b.units);
-    if (!peers.length) continue;
-    const median = (peers[Math.floor((peers.length - 1) / 2)].units + peers[Math.floor(peers.length / 2)].units) / 2;
+    if (!resource || (resource.start && resource.start > today) || (resource.end && resource.end < today)) continue;
+    const { signals, benchmark: { operated: peers, median }, memory, capacity: trialCapacity, budget, packCostCents, maxPacks } =
+      trialInputs(state, ledger, product, resource);
+    if (!signals.length || median === null) continue;
     const basePacks = Math.ceil(median / product.packSize);
-    const memory = ledger.memories.filter(row => row.status === 'active' && row.scope === 'first_trial' && row.key === 'max_packs' &&
-      (row.expiresAt === undefined || row.expiresAt > now) && typeof row.value === 'number' && Number.isSafeInteger(row.value) && row.value >= 0)
-      .sort((a, b) => b.priority - a.priority || b.version - a.version)[0];
-    const constraint = ledger.store.constraints;
-    const trialCapacity = constraint.trialCapacityBySku?.[skuId] ?? constraint.trialCapacity;
-    const packCostCents = resource.packPriceCents ?? product.packCostCents;
-    const budgetLimit = constraint.trialBudgetCents === null ? 0 : Math.floor(constraint.trialBudgetCents / packCostCents);
-    const spaceLimit = trialCapacity === null ? 0 : Math.floor(trialCapacity / product.packSize);
-    const maxPacks = Math.min(budgetLimit, spaceLimit, typeof memory?.value === 'number' ? memory.value : Infinity);
     const purchase = coordinatePurchase(ledger, product, [{ date: dateAfter(today, 1), units: Math.ceil(median), kind: 'trial' }], now,
       { startingUnits: 0, capacity: trialCapacity, maxPacks, packCostCents, leadDays: 1 });
     const reasons = [`门店有 ${signals.length} 条顾客需求，${peers.length} 家经营样本每周销量中位数 ${median} ${retailUnit}。`];
-    if (constraint.trialBudgetCents === null || trialCapacity === null) reasons.push('预算或货架空间待核验。');
+    if (budget === null || trialCapacity === null) reasons.push('预算或货架空间待核验。');
     else if (maxPacks < 1) reasons.push('现有预算、空间或记忆约束不足一箱。');
     if (memory) reasons.push('已应用首次新品试卖数量约束。');
+    const evidenceRefs = [resource.resourceId, ...signals.map(row => row.signalId), ...peers.map(row => row.sampleId)];
+    const issueId = `${store.storeId}/category-opportunity/${skuId}`;
+    const previousIssue = ledger.issues.find(row => row.issueId === issueId);
+    opportunities.push({ issueId, storeId: store.storeId, type: 'category-opportunity', subjectKey: skuId, skuId, title: `${name}品类机会`,
+      detail: reasons[0], locationIds: [], evidenceRefs, diagnosisScopes: ['focus', 'full'], severity: 'opportunity', status: 'confirmed',
+      openedAt: previousIssue?.openedAt ?? now, updatedAt: now });
     candidates.push({ ...base(product, 'trial', '试卖候选'), confidence: maxPacks ? 'verified' : 'pending', purchase,
-      evidenceRefs: [resource.resourceId, ...signals.map(row => row.signalId), ...peers.map(row => row.sampleId)],
+      evidenceRefs, linkedIssueIds: [issueId],
       memoryRefs: memory ? [memory.memoryId + '/' + memory.version] : [], rationale: reasons,
       payload: { median, basePacks, maxPacks, trialDays: resource.trialDays ?? 7, resourceId: resource.resourceId, label: name },
     });
@@ -155,6 +151,9 @@ export function refreshRecommendations(ledger: StoreLedger, state: Pick<Business
     recommendations.push({ ...candidate, revision, status: 'pending',
       recommendationId: `${store.storeId}/${candidate.subjectKey}/${revision}`, supersedes: previous?.recommendationId });
   }
-  return { ...ledger, recommendations: recommendations.map(row => row.status === 'pending' && !activeKeys.has(row.subjectKey)
+  const opportunityIds = new Set(opportunities.map(row => row.issueId));
+  const issues = [...ledger.issues.filter(row => !opportunityIds.has(row.issueId)).map<Issue>(row =>
+    row.type === 'category-opportunity' && row.status !== 'resolved' ? { ...row, status: 'resolved', updatedAt: now } : row), ...opportunities];
+  return { ...ledger, issues, recommendations: recommendations.map(row => row.status === 'pending' && (!row.payload.planId || row.validUntil <= now) && !activeKeys.has(row.subjectKey)
     ? { ...row, status: row.validUntil <= now ? 'expired' : 'superseded' } : row) };
 }
