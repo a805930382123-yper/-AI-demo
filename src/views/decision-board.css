@@ -15,8 +15,43 @@
 .r3-cart h4 { margin: 0 0 3px; color: var(--green); font-weight: 700; }
 .r3-record { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 7px; font-size: 12px; }
 .r3-record small { display: block; color: var(--muted); }
-.r3-options { display: grid; gap: 5px; border: 1px solid var(--line); padding: 8px; margin: 7px 0; font-size: 12px; }
-.r3-options > input, .r3-options > select { padding: 6px; border: 1px solid var(--line); border-radius: 5px; }
+.holiday-plan { display: grid; gap: 10px; margin-block: 12px; }
+.holiday-banner { display: flex; align-items: center; gap: 11px; padding: 13px; border-radius: 12px; background: var(--brand-tint); color: var(--brand-red-deep); }
+.holiday-banner h3 { font-size: 18px; line-height: 1.25; }
+.holiday-banner p { margin-top: 4px; font-size: 12px; }
+.holiday-weather.capsules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--bg-card); }
+.holiday-weather.capsules button { padding-inline: 5px; }
+.holiday-weather.capsules button[aria-pressed='true'] { background: var(--brand-tint); color: var(--brand-red-deep); box-shadow: none; }
+.holiday-product { display: grid; gap: 9px; }
+.holiday-card { border: 1px solid var(--line); border-radius: 12px; padding: 11px; margin: 0; background: var(--bg-card); }
+.holiday-chart figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 5px; font-size: 13px; }
+.holiday-chart figcaption span { flex: none; color: var(--muted); font-size: 10px; }
+.holiday-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; margin-block: 22px 8px; }
+.holiday-day { display: grid; justify-items: center; gap: 4px; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.holiday-day time, .holiday-day svg { color: var(--muted); }
+.holiday-bar-slot { display: flex; align-items: end; justify-content: center; width: 100%; height: 88px; border-bottom: 1px solid var(--line); }
+.holiday-bar { position: relative; width: 75%; max-width: 22px; border-radius: 4px 4px 0 0; background: #fbbda6; }
+.holiday-day[data-kind='holiday'] .holiday-bar { background: var(--brand-red); }
+.holiday-bar strong { position: absolute; inset: auto auto 100% 50%; translate: -50% -2px; font-size: 12px; }
+.holiday-legend { display: flex; gap: 12px; font-size: 11px; color: var(--muted); }
+.holiday-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.holiday-legend span::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: #fbbda6; }
+.holiday-legend span:last-child::before { background: var(--brand-red); }
+.holiday-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 5px; padding: 7px; }
+.holiday-comparison > div { padding: 7px 4px; text-align: center; border-radius: 7px; }
+.holiday-comparison > div:last-child { background: var(--brand-tint); color: var(--brand-red-deep); }
+.holiday-comparison dt { font-size: 11px; line-height: 1.3; }
+.holiday-comparison dd { margin: 4px 0 0; font-size: 18px; font-weight: 700; line-height: 1.15; }
+.holiday-comparison small { display: block; margin-top: 3px; font-size: 12px; }
+.holiday-budget { display: grid; gap: 7px; font-size: 12px; }
+.holiday-budget label { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-weight: 650; }
+.holiday-budget input { width: 6.5em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; text-align: end; }
+.holiday-budget progress { width: 100%; height: 7px; border: 0; border-radius: 100px; overflow: hidden; background: var(--bg-page); }
+.holiday-budget progress::-webkit-progress-bar { background: var(--bg-page); }
+.holiday-budget progress::-webkit-progress-value { background: var(--brand-red); }
+.holiday-budget progress::-moz-progress-bar { background: var(--brand-red); }
+.holiday-budget[data-over-budget='true'] progress::-webkit-progress-value { background: var(--warm); }
+.holiday-budget[data-over-budget='true'] progress::-moz-progress-bar { background: var(--warm); }
 .r3-cart .quantity { display: inline-flex; align-items: center; gap: 3px; margin-top: 5px; }
 .r3-cart .quantity button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 5px; }
 .r3-cart .quantity input { width: 42px; text-align: center; border: 1px solid var(--line); border-radius: 5px; padding: 5px; }

@@ -107,11 +107,29 @@ async function submitCount(page, complete = false, activate = false) {
 async function quoteToCart(page, sku, kind) {
   const rec = recommendation(page, sku, kind);
   if (kind !== 'replenish') await opened(rec);
-  const names = { replenish: '加入进货清单', holiday: '加入备货清单', trial: '加入试卖清单' };
+  const names = { replenish: '加入进货清单', trial: '加入试卖清单' };
   await click(rec, names[kind]);
   const bag = page.getByRole('dialog', { name: '进货清单' });
   if (!await bag.isVisible()) await click(page.getByLabel('待下单的进货清单'), '去悦合集下单');
   await submitPlatformOrder(page);
+}
+
+async function holidayPlan(page) {
+  await module(page, '今日');
+  await click(page, '国庆备货');
+  return page.getByRole('region', { name: '国庆假期备货' });
+}
+
+async function assertForecast(plan, holidayUnits) {
+  const bars = plan.locator('[data-forecast-date][data-forecast-units]:visible');
+  const expected = [
+    ['2026-09-28', 30], ['2026-09-29', 30], ['2026-09-30', 30],
+    ...Array.from({ length: 7 }, (_, day) => [`2026-10-0${day + 1}`, holidayUnits]),
+  ];
+  assert.deepEqual(await bars.evaluateAll(nodes => nodes.map(bar =>
+    [bar.dataset.forecastDate, Number(bar.dataset.forecastUnits)])), expected);
+  assert.deepEqual(await bars.evaluateAll(nodes => nodes.map(bar =>
+    [bar.querySelector('time')?.dateTime, Number(bar.querySelector('strong')?.innerText)])), expected);
 }
 
 async function submitPlatformOrder(page, planId) {
@@ -189,7 +207,8 @@ test('S01 queries water without inventory, confirms a draft, pause and limited e
   assert.equal(await platform.locator('[data-cart-id]').getAttribute('data-cart-id'), cartId);
   await click(platform, '暂不提交，返回 AI 助手');
   await pane(page, '任务中心');
-  await click(page, '跟进复核');
+  await click(page, '待处理');
+  await click(page, '店内待办');
   assert.equal(await page.locator('[data-fulfillment-task-type="pause-review"]').count(), 1);
   await module(page, '货盘');
   assert.match(await stock(page, 'SKU-004').locator('[data-fact="effective"]').textContent(), /^30 瓶/);
@@ -252,7 +271,7 @@ test('S02 verifies tea from Today, preserves ERP and incoming orders, and comple
   assert.match(await tea.locator('[data-position-id="LOC-001"]').textContent(), /常温饮料区12 瓶/);
   assert.match(await tea.locator('[data-position-id="LOC-005"]').textContent(), /后仓13 瓶/);
   await module(page, '任务');
-  await click(page, '执行历史');
+  await click(page, '已完成');
   const completed = page.locator('[data-fulfillment-task-type="shelf-transfer"]');
   assert.equal(await completed.getAttribute('data-task-status'), 'completed');
   await view(page, '彩华平台运营');
@@ -334,15 +353,25 @@ test('S04 distinguishes purchase history, unknown positions, verified total and 
 }));
 
 test('S05 coordinates 14 boxes and advances real fulfillment to D10, with shared order IDs', async context => testOnPage(context, async page => {
-  await actions(page);
-  await click(page, '节日与天气');
+  const plan = await holidayPlan(page);
   assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /14 箱.*¥504/);
+  await page.setViewportSize({ width: 320, height: 900 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await assertForecast(plan, 36);
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert.match(await plan.locator('[data-holiday-total]').textContent(), /14 箱.*¥504/);
+  assert.match(await plan.locator('[data-holiday-daily]').textContent(), /0 箱/);
+  assert.match(await plan.locator('[data-holiday-additional]').textContent(), /14 箱.*¥504/);
+  await module(page, '今日');
   await click(page, '日常进货');
   await quoteToCart(page, 'SKU-001', 'replenish');
-  await actions(page);
-  await click(page, '节日与天气');
+  await holidayPlan(page);
   assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /11 箱.*¥396/);
-  await quoteToCart(page, 'SKU-001', 'holiday');
+  assert.match(await plan.locator('[data-holiday-total]').textContent(), /14 箱.*¥504/);
+  assert.match(await plan.locator('[data-holiday-daily]').textContent(), /3 箱.*¥108/);
+  assert.match(await plan.locator('[data-holiday-additional]').textContent(), /11 箱.*¥396/);
+  await click(plan, '加入备货清单，去悦合集下单');
+  await submitPlatformOrder(page);
   await module(page, '货盘');
   const water = stock(page, 'SKU-001');
   assert.match(await water.locator('[data-fact="incoming"]').textContent(), /^336 瓶/);
@@ -352,7 +381,8 @@ test('S05 coordinates 14 boxes and advances real fulfillment to D10, with shared
   assert.match(await water.locator('[data-fact="effective"]').textContent(), /^66 瓶/);
   assert.match(await water.locator('[data-fact="incoming"]').textContent(), /^288 瓶/);
   await module(page, '任务');
-  await click(page, '采购与订单');
+  await click(page, '进行中');
+  await click(page, '采购订单');
   const partial = page.locator('[data-order-status="partial"]');
   const orderId = await partial.getAttribute('data-order-id');
   assert.match(await partial.textContent(), /未收 24/);
@@ -374,7 +404,8 @@ test('S05 coordinates 14 boxes and advances real fulfillment to D10, with shared
   assert.match(await water.locator('[data-fact="effective"]').textContent(), /^12 瓶/);
   assert.match(await water.locator('[data-fact="incoming"]').textContent(), /^0 瓶/);
   await module(page, '任务');
-  await click(page, '执行历史');
+  await click(page, '已完成');
+  await click(page, '采购订单');
   assert.equal(await page.locator('[data-fulfillment-task-type="purchase"][data-task-status="completed"]').count(), 2);
 }));
 
@@ -407,18 +438,24 @@ async function startTrial(page) {
   await chooseStore(page, 'STORE-001');
   await useDemoTool(page, '推进 1 天');
   await pane(page, '任务中心');
-  await click(page, '采购与订单');
+  await click(page, '进行中');
+  await click(page, '采购订单');
   const order = page.locator('[data-order-id]').first();
   const orderId = await order.getAttribute('data-order-id');
   await opened(order);
   await click(order, '开始配送');
   await order.getByRole('spinbutton').first().fill('15');
   await click(order, '确认本次收货或缺货');
-  await click(page, '活动与试卖');
+  await click(page, '待处理');
+  await click(page, '活动试卖');
   const trial = page.locator('[data-fulfillment-task-type="trial"]');
   await opened(trial);
   const taskId = await trial.getAttribute('data-task-id');
   await click(trial, '开始试卖');
+  await click(page, '进行中');
+  await click(page, '活动试卖');
+  assert.equal(await trial.getAttribute('data-task-id'), taskId);
+  assert.equal(await trial.getAttribute('data-task-status'), 'working');
   return { planId, orderId, taskId };
 }
 
@@ -441,7 +478,14 @@ test('S06 publishes a shared plan, captures A and B responses, and displays a 50
 
 test('S07 records seven sales days, reviews 15/12/3, and uses then withdraws a confirmed first-trial rule', async context => testOnPage(context, async page => {
   await startTrial(page);
-  await click(page, '店内任务');
+  await module(page, '我的');
+  await pane(page, '经营习惯');
+  await click(page, '确认顾客需求和约束');
+  await actions(page);
+  await click(page, '新品试卖');
+  const nextTrial = recommendation(page, 'SKU-009', 'trial');
+  assert.match(await nextTrial.textContent(), /2 箱/);
+  await useDemoTool(page, '模拟销售');
   await sum(page, '模拟销售登记');
   const taskCenter = page.getByRole('region', { name: '统一任务中心' });
   await taskCenter.getByRole('combobox').selectOption('SKU-006');
@@ -451,29 +495,20 @@ test('S07 records seven sales days, reviews 15/12/3, and uses then withdraws a c
     await click(taskCenter, '确认模拟销售');
   }
   await useDemoTool(page, '推进 1 天');
-  await click(page, '活动与试卖');
+  await click(page, '进行中');
+  await click(page, '活动试卖');
   const task = page.locator('[data-fulfillment-task-type="trial"]');
   await opened(task);
   await click(task, '完成任务');
-  await pane(page, '门店活动');
+  assert.equal(await button(taskCenter, '已完成').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button(taskCenter, '活动试卖').getAttribute('aria-pressed'), 'true');
   const review = page.locator('[data-evaluation-status]');
   await opened(review);
   await click(review, '确认试卖复盘');
+  assert.equal(await review.getAttribute('data-evaluation-status'), 'evaluated');
   const observed = await review.textContent();
   for (const term of ['实收15', '已售12', '余货3', '售罄率80%', '销售收入¥72', '已售毛利¥24', '余货成本¥12']) assert.ok(observed.includes(term), term);
-  await module(page, '我的');
-  await pane(page, '记忆与授权');
-  await click(page, '确认顾客需求和约束');
-  await actions(page);
-  await click(page, '新品试卖');
-  const nextTrial = recommendation(page, 'SKU-009', 'trial');
-  assert.match(await nextTrial.textContent(), /2 箱/);
-  await module(page, '我的');
-  await pane(page, '记忆与授权');
-  await click(page, '新增候选记忆');
-  const candidate = page.locator('[data-memory-status="candidate"]');
-  await opened(candidate);
-  await click(candidate, '确认长期约束');
+  await click(page, '记住这个习惯');
   await actions(page);
   await click(page, '新品试卖');
   assert.match(await nextTrial.textContent(), /1 箱/);
@@ -486,8 +521,27 @@ test('S07 records seven sales days, reviews 15/12/3, and uses then withdraws a c
   assert.equal(await page.locator('[data-evaluation-status="evaluated"]').count(), 1);
   await view(page, '门店手机端');
   await module(page, '我的');
-  await pane(page, '记忆与授权');
+  await pane(page, '经营习惯');
   const active = page.locator('[data-memory-status="active"]');
+  await opened(active);
+  const memoryId = await active.getAttribute('data-memory-id');
+  const priorVersions = page.locator(`[data-memory-id="${memoryId}"][data-memory-status="corrected"]`);
+  const initialVersions = await priorVersions.count();
+  await click(active, '纠正箱数');
+  await active.getByLabel('纠正后的箱数').fill('2');
+  await click(active, '确认纠正');
+  assert.equal(await active.getAttribute('data-memory-id'), memoryId);
+  assert.equal(await priorVersions.count(), initialVersions + 1);
+  assert.match(await active.textContent(), /首次试卖最多 2 箱/);
+  await actions(page);
+  await click(page, '新品试卖');
+  assert.match(await nextTrial.textContent(), /2 箱/);
+  await module(page, '我的');
+  await pane(page, '经营习惯');
+  await opened(active);
+  await click(active, '纠正箱数');
+  await active.getByLabel('纠正后的箱数').fill('1');
+  await click(active, '确认纠正');
   await opened(active);
   await click(active, '撤回记忆');
   await actions(page);
@@ -520,7 +574,10 @@ test('R6 four narrow widths, checkpoint reset and recovery, and explicit externa
   await module(page, '货盘');
   assert.match(await stock(page, 'SKU-001').locator('[data-fact="incoming"]').textContent(), /^24 瓶/);
   await checkpoint(page, 'trial-review');
+  const reviewCenter = page.getByRole('region', { name: '统一任务中心' });
+  assert.equal(await button(reviewCenter, '已完成').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('[data-evaluation-status="ready"]').count(), 1);
+  assert.equal(await button(reviewCenter, '确认试卖复盘').isVisible(), true);
   await page.reload();
   await useDemoTool(page, '恢复上次进度');
   await module(page, '货盘');
@@ -540,7 +597,7 @@ test('R6 authorization changes affect the historical view and simulation weather
   await view(page, '门店手机端');
   await chooseStore(page, 'STORE-002');
   await module(page, '我的');
-  await pane(page, '记忆与授权');
+  await pane(page, '经营习惯');
   await page.getByLabel('采购与收货', { exact: true }).uncheck();
   await view(page, '彩华平台运营');
   await module(page, '执行与成效');
@@ -549,13 +606,35 @@ test('R6 authorization changes affect the historical view and simulation weather
   assert.doesNotMatch(await match.textContent(), /¥80|建议 1 箱|demand-STORE-002-1/);
   await view(page, '门店手机端');
   await chooseStore(page, 'STORE-001');
-  await actions(page);
-  await click(page, '节日与天气');
+  const holiday = await holidayPlan(page);
   assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /14 箱/);
+  const budget = holiday.getByLabel('本轮采购预算（元）');
+  const budgetProgress = holiday.getByRole('progressbar', { name: '本次节日进货占可用预算' });
+  const holidayCheckout = button(holiday, '加入备货清单，去悦合集下单');
+  await budget.fill('100');
+  await budget.press('Enter');
+  assert.match(await holiday.textContent(), /超出可用预算/);
+  assert.match(await holiday.textContent(), /当前预算最多可买 2 箱/);
+  assert.equal(await budgetProgress.evaluate(progress => progress.position), 1);
+  assert.equal(await holidayCheckout.isDisabled(), true);
+  await budget.fill('800');
+  await budget.press('Enter');
+  assert.doesNotMatch(await holiday.textContent(), /超出可用预算/);
+  assert.equal(await budgetProgress.evaluate(progress => progress.position), 504 / 800);
+  assert.equal(await holidayCheckout.isEnabled(), true);
+  await click(holiday, '炎热');
+  await assertForecast(holiday, 42);
+  assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /16 箱/);
+  await click(holiday, '降雨');
+  await assertForecast(holiday, 30);
+  assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /12 箱/);
+  await click(holiday, '常态');
+  await assertForecast(holiday, 36);
   const weather = page.getByLabel('模拟控制台').getByLabel('模拟天气', { exact: true });
   await revealDemoControl(page, weather);
   await weather.selectOption('hot');
   assert.match(await recommendation(page, 'SKU-001', 'holiday').textContent(), /16 箱/);
+  await assertForecast(holiday, 42);
   await module(page, '今日');
   await click(page, '问一问 AI 助手');
   await click(page, '区域检查');

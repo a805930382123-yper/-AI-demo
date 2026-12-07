@@ -39,7 +39,7 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
 }
 
 const screens = { today: '今日简报', quickCount: '快速核对库存', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作',
-  tasks: '任务中心', campaigns: '门店活动', profile: '门店资料', preferences: '记忆与授权', hubOverview: '运行总览', trace: '决策追溯',
+  tasks: '任务中心', campaigns: '门店活动', profile: '门店资料', preferences: '经营习惯', hubOverview: '运行总览', trace: '决策追溯',
   hubMemory: '记忆中枢', hubEvaluation: '效果评估', adminOverview: '运营总览', adminAssets: '门店列表', adminOpportunity: '经营机会',
   adminResource: '资源与策略', adminPlans: '执行与成效', adminPermissions: '数据与权限' } as const;
 export type DemoScreen = keyof typeof screens;
@@ -199,17 +199,18 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         historyOnly={historyOnly} onResume={() => setHistoryOnly(false)} />}
       {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
       {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
+        seasonalForecasts={business.seasonalForecasts}
         execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
-      {chosen === 'tasks' && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} products={products} events={events} now={facts.clock} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
-        execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined}
+      {chosen === 'tasks' && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
+        execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined} onVerify={owner ? onVerify : undefined}
         onSuggestions={visible('actions') ? () => navigate('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onCheckout={owner ? onCheckout : undefined} />}
-      {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} onPurchase={() => openItems('cart')} />}
+      {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} executeBatch={executeBatch} onPurchase={openBag} />}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
           <div><dt>面积</dt><dd>{ledger.store.areaM2} ㎡</dd></div><div><dt>营业时间</dt><dd>{ledger.store.businessHours.opens}–{ledger.store.businessHours.closes}</dd></div>
           <div><dt>接入数据</dt><dd>{ledger.store.dataSources.map(source => ({ POS: '收银记录', ERP: '库存记录', purchase: '采购记录' })[source]).join('、') || '暂无'}</dd></div><div><dt>数据状态</dt><dd>已核实 {facts.effectiveCount} 款库存</dd></div>
           <div><dt>账号与服务</dt><dd>模拟店主账号 · 演示服务</dd></div></dl>
-        <p className="fact-empty">模拟识别与采购在本演示中运行。可在记忆与授权中调整经营约束和数据范围。</p>
+        <p className="fact-empty">可在经营习惯中调整首次试卖箱数和授权范围。</p>
       </section>}
       {chosen === 'preferences' && <StorePreferences state={business} ledger={ledger} execute={execute} />}
       {operationsTab && <OperationsWorkbench state={business} execute={execute} tab={operationsTab} onTab={key => setSection(operationScreens[key])}

@@ -1,0 +1,12 @@
+.trial-memory-suggestion {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-border);
+  border-radius: 10px;
+  background: var(--brand-tint);
+}
+
+.trial-memory-suggestion strong { color: var(--brand-red-deep); }

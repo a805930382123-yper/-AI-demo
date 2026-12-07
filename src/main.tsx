@@ -16,7 +16,7 @@ import type { TaskTab } from './views/TaskCenter';
 import './style.css';
 
 const views: Record<View, string> = { mobile: '门店手机端', admin: '彩华平台运营', hub: '经营智能体中台' };
-const openingScreens: Partial<Record<CheckpointId, DemoScreen>> = { 'platform-trial': 'adminPlans', 'trial-review': 'campaigns',
+const openingScreens: Partial<Record<CheckpointId, DemoScreen>> = { 'platform-trial': 'adminPlans', 'trial-review': 'tasks',
   'water-planning': 'actions', 'local-counts': 'count', 'store-onboarding': 'ledger' };
 
 function App() {
@@ -83,7 +83,8 @@ function App() {
     try { saveDemoSession(window.localStorage, session, previousDemoStorageKey); } catch { /* The open tab also retains the previous session. */ }
     commit(next, message);
     const checkpoint = Object.keys(checkpoints).find(id => id === next.checkpointId) as CheckpointId | undefined;
-    focus(checkpoint ? checkpoints[checkpoint].view : 'mobile', checkpoint ? openingScreens[checkpoint] : undefined);
+    focus(checkpoint ? checkpoints[checkpoint].view : 'mobile', checkpoint ? openingScreens[checkpoint] : undefined,
+      checkpoint === 'trial-review' ? 'history' : undefined);
   };
 
   const loadCheckpoint = (id: CheckpointId) => {
