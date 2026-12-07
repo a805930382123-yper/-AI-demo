@@ -39,39 +39,49 @@ test('the standalone HTML works offline and restores a simulated order after ref
   assert.ok(await page.getByRole('region', { name: '今日经营简报' }).isVisible());
 
   const mobileNav = page.getByRole('navigation', { name: '门店主导航', exact: true });
-  const pages = page.getByRole('navigation', { name: '模块页面', exact: true });
   const click = (parent, name) => parent.getByRole('button', { name, exact: true }).click();
-  await click(mobileNav, '任务');
-  await click(pages, '经营动作');
-  const water = page.locator('[data-sku="SKU-001"][data-type="replenish"]');
+  const today = page.getByRole('region', { name: '今日经营简报' });
+  const water = today.locator('[data-sku="SKU-001"][data-type="replenish"]');
+  const incoming = page.locator('.fact-row[data-sku="SKU-001"] [data-fact="incoming"]');
   assert.match(await water.textContent(), /3 箱.*¥108/);
-  await water.locator(':scope > summary').click();
-  await click(water, '加入采购草稿');
-  await click(page, '采购草稿');
-  await click(page, '确认采购草稿');
-  await click(page, '确认模拟下单');
-  await click(pages, '任务中心');
-  await click(page, '采购与订单');
+  await click(water, '加入进货清单');
+  const bag = page.getByRole('dialog', { name: '进货清单' });
+  await click(bag, '确认清单，去悦合集下单');
+  const platform = page.getByRole('dialog', { name: '悦合集 · 确认订单' });
+  const checkout = platform.locator('[data-cart-id]');
+  const cartId = await checkout.getAttribute('data-cart-id');
+  assert.ok(cartId);
+  assert.equal(await checkout.getAttribute('data-cart-status'), 'confirmed');
+  await click(platform, '暂不提交，返回 AI 助手');
+  await click(mobileNav, '货盘');
+  assert.match(await incoming.textContent(), /^0 瓶/);
+
+  await click(page.getByLabel('待下单的进货清单'), '去悦合集下单');
+  await click(bag, '去悦合集下单');
+  assert.equal(await checkout.getAttribute('data-cart-id'), cartId);
+  await click(platform, '提交悦合集订单（模拟）');
+  assert.equal(await checkout.getAttribute('data-cart-status'), 'handed-off');
+  await click(platform, '返回 AI 助手查看订单');
   const order = page.locator('[data-order-id]').filter({ hasText: '未收 72' });
   const orderId = await order.getAttribute('data-order-id');
   assert.ok(orderId);
 
   await page.reload();
   await click(mobileNav, '货盘');
-  const incoming = page.locator('.fact-row[data-sku="SKU-001"] [data-fact="incoming"]');
   assert.match(await incoming.textContent(), /^72 瓶/);
   await click(mobileNav, '任务');
-  await click(pages, '任务中心');
-  await click(page, '采购与订单');
+  await click(page, '进行中');
+  await click(page, '采购订单');
   assert.equal(await order.getAttribute('data-order-id'), orderId);
 
   await page.setViewportSize({ width: 1280, height: 900 });
   const workbench = page.getByRole('navigation', { name: '工作台主导航', exact: true });
   for (const [view, overview] of [['经营智能体中台', '运行总览'], ['彩华平台运营', '运营总览']]) {
-    await page.getByText('辅助视角', { exact: true }).click();
+    await click(page, '演示工具');
     await click(page, view);
     await workbench.getByRole('button', { name: overview, exact: true }).waitFor();
   }
+  await click(page, '演示工具');
   await page.getByLabel('演示检查点', { exact: true }).selectOption('platform-trial');
   page.once('dialog', dialog => dialog.accept());
   await click(page, '加载检查点');
