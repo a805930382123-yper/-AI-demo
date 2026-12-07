@@ -1,15 +1,16 @@
-import { BatteryFull, ClipboardList, House, LayoutGrid, Store, UserRound, Wifi } from 'lucide-react';
+import { BatteryFull, ChevronRight, ClipboardList, House, LayoutGrid, MessageCircle, Store, UserRound, Wifi } from 'lucide-react';
 import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
-import { selectDiagnosis } from '../domain/diagnosis';
 import type { DataQuality, FactSource, InventoryFact, LocationId, SkuId, StoreId, StoreLedger, Task, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
-import DecisionBoard from './DecisionBoard';
+import DecisionBoard, { type DecisionSection } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
 import { HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
+import { StoreDisclosure, YueBrandMark } from './StoreDisclosure';
+import StoreToday from './StoreToday';
 import TaskCenter, { type TaskTab } from './TaskCenter';
 import './store-facts.css';
 
@@ -18,7 +19,7 @@ const labels: Record<DataQuality, string> = {
 };
 
 const sources: Record<FactSource, string> = {
-  erp: 'ERP', inventory: '库存核验', receipt: '收货', purchase: '采购记录', pos: '销售', 'shelf-transfer': '补架', owner: '店主报备', missing: '暂无记录',
+  erp: '系统记录', inventory: '库存核验', receipt: '收货', purchase: '采购记录', pos: '销售', 'shelf-transfer': '补架', owner: '店主报备', missing: '暂无记录',
 };
 
 const headings = { mobile: '门店经营助手', hub: '经营智能体中台', admin: '彩华平台运营' };
@@ -52,20 +53,21 @@ const operationScreens: Record<OperationsTab, DemoScreen> = { overview: 'adminOv
   plans: 'adminPlans', assets: 'adminAssets', permissions: 'adminPermissions' };
 const mobileIcons = [House, LayoutGrid, ClipboardList, UserRound];
 const taskTabs: Record<string, TaskTab> = { purchase: 'purchase', 'shelf-transfer': 'shop', verification: 'verification', 'pause-review': 'followup' };
-const taskLabels: Record<string, string> = { purchase: '确认采购或查看订单', 'shelf-transfer': '去补架', verification: '核对库存', 'pause-review': '进货暂停复核',
-  trial: '跟进新品试卖', promotion: '跟进彩华推广', expiry: '核对临期商品', quarantine: '隔离过期商品' };
+const stockFilters = { all: '全部商品', focus: '待处理异常', area: '按区域看', full: '全店体检' } as const;
 
 export default function StoreFactView({ view, facts, ledger, business, execute, onStore, initialScreen, initialTaskTab }: {
   view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; business: BusinessState; execute: ExecuteCommand;
   onStore: (storeId: StoreId) => void; initialScreen?: DemoScreen; initialTaskTab?: TaskTab;
 }) {
   const [section, setSection] = useState<DemoScreen>(initialScreen ?? modules[view][0].screens[0]);
-  const [initialCart, setInitialCart] = useState(false);
+  const [decisionSection, setDecisionSection] = useState<DecisionSection>('replenish');
   const [selected, setSelected] = useState<string | null>(null);
   const [area, setArea] = useState<LocationId | ''>();
-  const [issueId, setIssueId] = useState<string>();
-  const [openTask, setOpenTask] = useState<{ tab?: TaskTab; id?: string }>({ tab: initialTaskTab });
+  const [openTask, setOpenTask] = useState<{ tab?: TaskTab; id?: string; orderId?: string }>({ tab: initialTaskTab });
   const [search, setSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<keyof typeof stockFilters>('all');
+  const [historyOnly, setHistoryOnly] = useState(false);
+  const owner = view === 'mobile';
   const { products, events } = business;
   const showFullTasks = facts.canSeeOperations && facts.canSeeLedger;
   const visible = (screen: DemoScreen) => screen === 'diagnosis' ? facts.canSeeLedger : screen === 'actions' ? facts.canSeeLedger && facts.canSeePurchase :
@@ -74,41 +76,49 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   const chosen = visible(section) ? section : activeModule.screens[0];
   const operationsTab = (Object.keys(operationScreens) as OperationsTab[]).find(key => operationScreens[key] === chosen);
   const navigate = (target: DemoScreen) => {
-    setInitialCart(false); setArea(undefined); setIssueId(undefined); setOpenTask({}); setSection(target);
+    setDecisionSection('replenish'); setArea(undefined); setOpenTask({}); setHistoryOnly(false); setSection(target);
   };
   const onVerify = (skuId: SkuId) => {
     const current = ledger.sessions.find(row => row.status === 'draft' && row.scope === 'focus' && row.targetIds.length === 1 && row.targetIds[0] === skuId);
     const sessionId = current?.sessionId ?? startCount(execute, ledger.store.storeId, 'focus', [skuId]);
     if (sessionId) { setSelected(sessionId); navigate('count'); }
   };
-  const issues = selectDiagnosis(ledger, 'full');
-  const tasks = ledger.tasks.filter(task => task.status === 'pending' || task.status === 'working' || task.status === 'waiting')
-    .sort((left, right) => left.dueAt - right.dueAt);
-  const chooseTask = (task: Task) => { navigate('tasks'); setOpenTask({ tab: taskTabs[task.type] ?? 'activity', id: task.taskId }); };
+  const chooseTask = (task?: Task, tab?: TaskTab, orderId?: string) => { navigate('tasks'); setOpenTask({ tab: tab ?? (task ? taskTabs[task.type] ?? 'activity' : undefined), id: task?.taskId, orderId }); };
+  const openItems = (group: DecisionSection) => { navigate('actions'); setDecisionSection(group); };
   const searchText = search.trim().toLocaleLowerCase();
-  const rows = facts.rows.filter(row => `${row.product.skuId} ${row.product.name} ${row.positions.map(position => position.name).join(' ')}`.toLocaleLowerCase().includes(searchText));
+  const rows = facts.rows.filter(row => `${owner ? '' : row.product.skuId} ${row.product.name} ${row.positions.map(position => position.name).join(' ')}`.toLocaleLowerCase().includes(searchText) &&
+    (!owner || stockFilter !== 'area' || !area || row.positions.some(position => position.locationId === area)));
+  const coverage = facts.assortmentCount ? (facts.effectiveCount ?? 0) / facts.assortmentCount * 100 : null;
+  const showProducts = !owner || stockFilter === 'all' || stockFilter === 'area';
   const ledgerPanel = <>
-      <div className="fact-overview">
-        <h2>货盘档案</h2>
+      <div className={owner ? 'stock-brief' : 'fact-overview'}>
+        <div className="stock-heading"><h2>{owner ? '门店货盘' : '货盘档案'}</h2>{owner && <button className="button subtle small" onClick={() => { navigate('count'); setHistoryOnly(true); }}>盘点记录</button>}</div>
         {facts.canSeeLedger && <p aria-label="库存核验覆盖">
-          {facts.assortmentCount === null ? `已核实 ${facts.effectiveCount} 款 · 总数待确认` :
-            `有效库存覆盖 ${facts.effectiveCount}/${facts.assortmentCount}`}
+          {facts.assortmentCount === null ? `已核实 ${facts.effectiveCount} 款 · 全店总数待确认` :
+            owner ? `已核实 ${facts.effectiveCount}/${facts.assortmentCount} 款 · ${coverage?.toFixed(1)}%` : `有效库存覆盖 ${facts.effectiveCount}/${facts.assortmentCount}`}
         </p>}
+        {owner && coverage !== null && <progress className="stock-progress" aria-label="库存核验进度" max={100} value={coverage} />}
+        {owner && <button className="button primary small" onClick={() => { setSelected(null); navigate('count'); }}>主动盘点</button>}
       </div>
+      {owner && <nav className="capsules stock-filters" aria-label="货盘筛选">{(Object.entries(stockFilters) as [keyof typeof stockFilters, string][]).map(([key, label]) =>
+        <button type="button" key={key} aria-pressed={stockFilter === key} onClick={() => { setStockFilter(key); setArea(undefined); }}>{label}</button>)}</nav>}
+      {owner && stockFilter !== 'all' && <DiagnosisPanel key={stockFilter} ledger={ledger} facts={facts} onVerify={onVerify} embeddedView={stockFilter}
+        initialArea={area} onAreaChange={setArea} onAreaCount={id => { const sessionId = startCount(execute, ledger.store.storeId, 'area', [id]);
+          if (sessionId) { setSelected(sessionId); navigate('count'); } }} />}
       {!facts.canSeeLedger && <p className="fact-empty">经营货盘未授权。{facts.canSeeOnboarding && (ledger.assortment.some(row => row.status === 'active' || row.status === 'trial') ? '货盘正在建档。' : '经营货盘待建档。')}</p>}
-      {facts.canSeeLedger && <label className="r2-field">查找商品或位置<input value={search} onChange={event => setSearch(event.target.value)} /></label>}
-      {facts.canSeeLedger && !rows.length && <p className="fact-empty">{searchText ? '没有匹配的已建档商品。' : '暂无已建档商品。'}</p>}
-      {rows.map(row => {
+      {facts.canSeeLedger && showProducts && <label className="r2-field stock-search">查找商品或位置<input value={search} onChange={event => setSearch(event.target.value)} /></label>}
+      {facts.canSeeLedger && showProducts && !rows.length && <p className="fact-empty">{searchText ? '没有匹配的已建档商品。' : '暂无已建档商品。'}</p>}
+      {showProducts && rows.map(row => {
         const { skuId, name, retailUnit, packSize } = row.product;
-        return <details className="fact-row" key={skuId} data-sku={skuId}>
-          <summary>
-            <div><strong>{name}</strong><small>{skuId} · {packSize} {retailUnit}/箱</small></div>
+        const title = <>
+            <div><strong>{name}</strong><small>{!owner && <>{skuId} · </>}{packSize} {retailUnit}/箱</small></div>
             <div><strong>{stockText(row.total?.quality === 'effective' || row.total?.quality === 'estimated' ? row.total.quantity : null, retailUnit)}</strong>
               <small>{row.status === 'historical' ? '历史采购关联' : labels[row.total?.quality ?? 'unknown']}</small></div>
-          </summary>
+          </>;
+        const content = <>
           <dl className="fact-values">
-            <div><dt>有效库存</dt><dd data-fact="effective"><InventoryValue fact={row.total} unit={retailUnit} /></dd></div>
-            <div><dt>ERP 账面</dt><dd data-fact="book"><InventoryValue fact={row.book} unit={retailUnit} /></dd></div>
+            <div><dt>{owner ? '店里还有' : '有效库存'}</dt><dd data-fact="effective"><InventoryValue fact={row.total} unit={retailUnit} /></dd></div>
+            <div><dt>{owner ? '系统记录库存' : 'ERP 账面'}</dt><dd data-fact="book"><InventoryValue fact={row.book} unit={retailUnit} /></dd></div>
             <div><dt>已确认在途</dt><dd data-fact="incoming"><strong>{stockText(row.incomingUnits, retailUnit)}</strong></dd></div>
             <div><dt>近 28 天销售</dt><dd data-fact="sales"><strong>{stockText(row.salesUnits, retailUnit)}</strong>
               <small>{row.salesDays ? `记录覆盖 ${row.salesDays}/28 天` : '暂无销售记录'}</small></dd></div>
@@ -122,15 +132,17 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
               {batch.expiresAt} 到期 · {batch.quantity} {retailUnit} · {row.positions.find(position => position.locationId === batch.locationId)?.name}
             </li>)}
           </ul>}
-        </details>;
+          </>;
+        return owner ? <StoreDisclosure className="fact-row stock-item" key={skuId} data-sku={skuId} title={title}>{content}</StoreDisclosure> :
+          <details className="fact-row" key={skuId} data-sku={skuId}><summary>{title}</summary>{content}</details>;
       })}
-      {facts.history.length > 0 && <section className="fact-history">
+      {showProducts && facts.history.length > 0 && <section className="fact-history">
         <h2>历史采购</h2>
         <ul>{facts.history.map(row => <li key={row.purchaseId}>
           <span>{row.product.name}</span><strong>{row.packs} 箱 / {row.units} {row.product.retailUnit}</strong>
         </li>)}</ul>
       </section>}
-      {facts.canSeeLedger && ledger.locations.length > 0 && <section className="fact-space" aria-label="空间档案">
+      {!owner && facts.canSeeLedger && ledger.locations.length > 0 && <section className="fact-space" aria-label="空间档案">
         <div className="fact-overview"><h2>空间档案</h2></div>
         {ledger.locations.map(location => <details className="fact-row" key={location.locationId}>
           <summary><strong>{location.name}</strong><small>{location.locationId}</small></summary>
@@ -146,8 +158,8 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       </details>}
   </>;
   const heading = <header className="fact-heading">
-      <h1>{headings[view]}</h1>
-      <p><Store size={15} aria-hidden="true" />{facts.store.name} <span>{facts.store.storeId}</span></p>
+      <h1>{owner ? <><YueBrandMark />悦合集 · AI 经营助手</> : headings[view]}</h1>
+      <p><Store size={15} aria-hidden="true" />{facts.store.name} {!owner && <span>{facts.store.storeId}</span>}</p>
       <time dateTime={new Date(facts.clock).toISOString()}>模拟时间 {formatSimulationTime(facts.clock)}</time>
     </header>;
   const primary = <nav className="r6-primary" aria-label={view === 'mobile' ? '门店主导航' : '工作台主导航'}>
@@ -157,45 +169,34 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         {view === 'mobile' && <Icon size={19} aria-hidden="true" />}<span>{row.label}</span></button>;
     })}
   </nav>;
-  const secondary = activeModule.screens.length > 1 && <nav className="fact-navigation" aria-label="模块页面">
+  const secondary = (!owner || activeModule.screens[0] === 'tasks' || activeModule.screens[0] === 'profile') && activeModule.screens.length > 1 && <nav className="fact-navigation" aria-label="模块页面">
     {activeModule.screens.filter(visible).map(key => <button type="button" className="button subtle small" aria-pressed={chosen === key}
       key={key} onClick={() => navigate(key)}>{screens[key]}</button>)}
   </nav>;
   const content = <>
     {secondary}
     <div className="fact-body" key={(operationsTab ? 'operations' : chosen) + ledger.store.storeId}>
-      {chosen === 'today' && <section aria-label="今日经营简报">
-        <div className="fact-overview"><h2>今日经营简报</h2><p>{facts.effectiveCount} 款库存已核实</p></div>
-        <p className="fact-empty">{issues.length || tasks.length ? `${issues.length} 项待处理问题 · ${tasks.length} 项执行中或待执行任务` : '暂无待处理事项，门店正常经营。'}</p>
-        {issues.slice(0, 3).map(issue => <article className="r4-panel r6-priority" key={issue.issueId}>
-          <strong>{issue.title}</strong><p>{issue.detail}</p><div className="r2-tabs">
-            {issue.skuId && issue.status === 'pending' && <button className="button primary small" onClick={() => onVerify(issue.skuId!)}>去核验 {products.find(row => row.skuId === issue.skuId)?.name}</button>}
-            <button className="button secondary small" onClick={() => { navigate('diagnosis'); setIssueId(issue.issueId); }}>查看问题详情</button>
-          </div></article>)}
-        {tasks.slice(0, 2).map(task => <button key={task.taskId} className="button secondary small" onClick={() => chooseTask(task)}>
-          {taskLabels[task.type] ?? '查看待办'} {products.find(row => row.skuId === task.payload.skuId)?.name}
-        </button>)}
-        <nav className="r2-tabs" aria-label="快捷工具">
-          <button className="button primary small" onClick={() => navigate('actions')}>查看经营建议</button>
-          <button className="button secondary small" onClick={() => navigate('count')}>发起盘点</button>
-          <button className="button secondary small" onClick={() => navigate('campaigns')}>经营机会与活动</button>
-        </nav>
-      </section>}
+      {chosen === 'today' && <StoreToday ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={onVerify} onItems={openItems}
+        onTasks={chooseTask} onStock={() => { navigate('ledger'); setStockFilter('focus'); }} onCount={() => { setSelected(null); navigate('count'); }}
+        onCampaigns={() => navigate('campaigns')} />}
+      {chosen === 'ask' && owner && <button className="button subtle small" onClick={() => navigate('today')}>返回今日</button>}
       {chosen === 'ask' && <StoreQuestions ledger={ledger} products={products} now={facts.clock} execute={execute}
-        onDiagnosis={location => { navigate('diagnosis'); setArea(location); }} onPurchase={() => navigate('actions')} />}
+        onDiagnosis={location => { navigate('ledger'); setStockFilter('area'); setArea(location); }} onPurchase={() => navigate('actions')} />}
       {chosen === 'ledger' && ledgerPanel}
-      {chosen === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock} />}
-      {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} initialArea={area} issueId={issueId} onVerify={view === 'mobile' ? onVerify : undefined} />}
-      {chosen === 'actions' && <DecisionBoard ledger={ledger} products={products} now={facts.clock} initialCart={initialCart}
+      {chosen === 'count' && owner && <button className="button subtle small" onClick={() => navigate('ledger')}>返回货盘</button>}
+      {chosen === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock}
+        historyOnly={historyOnly} onResume={() => setHistoryOnly(false)} />}
+      {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
+      {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined} />}
-      {chosen === 'tasks' && <TaskCenter ledger={ledger} products={products} events={events} now={facts.clock} initialTab={openTask.tab} taskId={openTask.id}
+      {chosen === 'tasks' && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} products={products} events={events} now={facts.clock} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined}
         onSuggestions={visible('actions') ? () => navigate('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} />}
-      {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} onPurchase={() => { navigate('actions'); setInitialCart(true); }} />}
+      {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} onPurchase={() => openItems('cart')} />}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
           <div><dt>面积</dt><dd>{ledger.store.areaM2} ㎡</dd></div><div><dt>营业时间</dt><dd>{ledger.store.businessHours.opens}–{ledger.store.businessHours.closes}</dd></div>
-          <div><dt>接入数据源</dt><dd>{ledger.store.dataSources.join('、') || '暂无'}</dd></div><div><dt>数据状态</dt><dd>货盘版本 {ledger.ledgerVersion} · 已核实 {facts.effectiveCount} 款</dd></div>
+          <div><dt>接入数据</dt><dd>{ledger.store.dataSources.map(source => ({ POS: '收银记录', ERP: '库存记录', purchase: '采购记录' })[source]).join('、') || '暂无'}</dd></div><div><dt>数据状态</dt><dd>已核实 {facts.effectiveCount} 款库存</dd></div>
           <div><dt>账号与服务</dt><dd>模拟店主账号 · 演示服务</dd></div></dl>
         <p className="fact-empty">模拟识别与采购在本演示中运行。可在记忆与授权中调整经营约束和数据范围。</p>
       </section>}
@@ -212,6 +213,8 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       <div className="fact-system-bar" aria-hidden="true"><span>{formatSimulationTime(facts.clock).slice(-5)}</span><span><Wifi size={14} /><BatteryFull size={17} /></span></div>
       {heading}
       {content}
+      {chosen === 'today' && <div className="today-assistant-dock"><button className="today-ask" onClick={() => navigate('ask')}>
+        <MessageCircle size={17} aria-hidden="true" />问一问 AI 助手<ChevronRight size={16} aria-hidden="true" /></button></div>}
       {primary}
     </div>
   </main> : <main className="fact-desktop">{heading}<div className="r6-desktop-grid">{primary}<div className="r6-desktop-content">{content}</div></div></main>;

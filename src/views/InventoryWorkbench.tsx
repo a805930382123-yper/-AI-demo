@@ -5,6 +5,7 @@ import type { InventoryReading, InventorySession, Location, LocationId, Product,
 import { locationOptions } from '../fixtures/locations';
 import { parseInventoryReport } from '../inventoryReport';
 import { formatSimulationTime } from '../selectors/storeFacts';
+import { StoreDisclosure } from './StoreDisclosure';
 import '../inventory.css';
 
 export type ExecuteCommand = (command: Command) => boolean;
@@ -18,13 +19,15 @@ export function startCount(execute: ExecuteCommand, storeId: StoreLedger['store'
   return execute({ commandId: id, type: 'start-inventory', storeId, sessionId: id, scope, targetIds }) ? id : null;
 }
 
-export default function InventoryWorkbench({ ledger, products, execute, selected, onSelect, now }: {
+export default function InventoryWorkbench({ ledger, products, execute, selected, onSelect, now, historyOnly = false, onResume }: {
   ledger: StoreLedger;
   products: Product[];
   execute: ExecuteCommand;
   selected: string | null;
   onSelect: (sessionId: string | null) => void;
   now: number;
+  historyOnly?: boolean;
+  onResume?: () => void;
 }) {
   const [scope, setScope] = useState<InventorySession['scope']>('focus');
   const [targetSku, setTargetSku] = useState<SkuId>(ledger.assortment[0]?.skuId ?? products[0].skuId);
@@ -32,8 +35,8 @@ export default function InventoryWorkbench({ ledger, products, execute, selected
   const [targetLocation, setTargetLocation] = useState<LocationId>(locations[0].locationId);
   const session = ledger.sessions.find(row => row.sessionId === selected);
   return <section className="inventory-work r2-count" aria-label="现场盘点">
-    <div className="fact-overview"><h2>现场盘点</h2></div>
-    {session?.status === 'draft' ?
+    <div className="fact-overview"><h2>{historyOnly ? '盘点记录' : '现场盘点'}</h2></div>
+    {!historyOnly && (session?.status === 'draft' ?
       <CountForm key={session.sessionId} ledger={ledger} products={products} locations={locations} session={session}
         execute={execute} now={now} changeScope={() => onSelect(null)} /> :
       <article className="inventory-card">
@@ -54,13 +57,14 @@ export default function InventoryWorkbench({ ledger, products, execute, selected
           const next = startCount(execute, ledger.store.storeId, scope, scope === 'focus' ? [targetSku] : scope === 'area' ? [targetLocation] : []);
           if (next) onSelect(next);
         }}>开始{scopes[scope]}</button>
-      </article>}
+      </article>)}
+    {historyOnly && ledger.sessions.length === 0 && <p className="fact-empty">还没有盘点记录。</p>}
     {ledger.sessions.length > 0 && <section className="r2-history" aria-label="盘点历史">
-      <h3>草稿与盘点历史</h3>
-      {[...ledger.sessions].reverse().map(row => <details key={row.sessionId} className="inventory-card">
-        <summary>{scopes[row.scope]} · {formatSimulationTime(row.startedAt)} · {row.status === 'draft' ? '草稿' : '已确认'}</summary>
-        {row.status === 'draft' && <button className="button secondary small" onClick={() => onSelect(row.sessionId)}>继续本轮盘点</button>}
-        {row.unmatched.map(input => <p key={input}>待匹配 · {input}</p>)}
+      {!historyOnly && <h3>草稿与盘点历史</h3>}
+      {[...ledger.sessions].reverse().map(row => <StoreDisclosure key={row.sessionId} className="inventory-card" data-session-id={row.sessionId}
+        title={`${scopes[row.scope]} · ${formatSimulationTime(row.startedAt)} · ${row.status === 'draft' ? '草稿' : '已确认'}`}>
+        {row.status === 'draft' && <button className="button secondary small" onClick={() => { onSelect(row.sessionId); onResume?.(); }}>继续本轮盘点</button>}
+        {row.unmatched.length > 0 && <p>{row.unmatched.length} 条记录待匹配</p>}
         {row.confirmations.map(confirmation => <div key={confirmation.eventId}>
           <p>确认时间 {formatSimulationTime(confirmation.confirmedAt)}</p>
           {confirmation.differences.map(record => <p key={record.skuId}>
@@ -70,7 +74,7 @@ export default function InventoryWorkbench({ ledger, products, execute, selected
             {record.difference === null ? '' : ` · 账实差 ${record.difference}`}
           </p>)}
         </div>)}
-      </details>)}
+      </StoreDisclosure>)}
     </section>}
   </section>;
 }
@@ -232,8 +236,7 @@ function CountCapture({ products, locations, record, useScan }: {
     const expiry = parsed.rows.filter(row => row.entry.expiresOn).map(row => `${row.item.name} ${row.entry.expiresOn}`).join('、');
     setPreview({ readings, unmatched, note: expiry ? `识别到期日 ${expiry}。批次未确认，日期未写入库存。` : undefined });
   };
-  return <details className="inventory-card inventory-batch">
-    <summary>批量报数与模拟识别</summary>
+  return <StoreDisclosure className="inventory-card inventory-batch" title="批量报数与模拟识别">
     {merch && <label className="r2-field">报数对应货架<select aria-label="报数对应货架" value={displayId} onChange={event => {
       setDisplayId(locations.find(row => row.locationId === event.target.value)?.locationId); setPreview(undefined);
     }}>{locations.filter(row => row.type === 'display').map(row => <option value={row.locationId} key={row.locationId}>{row.name}</option>)}</select></label>}
@@ -246,11 +249,11 @@ function CountCapture({ products, locations, record, useScan }: {
         setText(sample); setSource(kind); parse(sample, kind);
       }}>{kind === 'voice' ? '模拟语音' : '模拟拍照'}</button>)}
     </div>
-    <label className="r2-field">模拟条码<input aria-label="模拟条码" placeholder={products[0].barcode} value={barcode}
+    <label className="r2-field">模拟条码<input aria-label="模拟条码" placeholder="输入商品条码" value={barcode}
       onChange={event => { setBarcode(event.target.value); setPreview(undefined); }} /></label>
     <button className="button secondary small" disabled={!barcode.trim()} onClick={() => {
       const match = products.find(row => row.barcode === barcode.trim() || row.skuId === barcode.trim());
-      setPreview({ readings: [], unmatched: match ? [] : ['条码 ' + barcode.trim()], scanSku: match?.skuId,
+      setPreview({ readings: [], unmatched: match ? [] : ['未识别商品条码'], scanSku: match?.skuId,
         note: match ? '识别商品 ' + match.name + '。请确认后录入数量。' : '未匹配该条码。' });
     }}>模拟扫码</button>
     {preview && <div className="inventory-batch-preview" aria-label="观察待确认">
@@ -265,5 +268,5 @@ function CountCapture({ products, locations, record, useScan }: {
         if (record(preview.readings, preview.unmatched)) setPreview(undefined);
       }}>确认并存入草稿</button>}
     </div>}
-  </details>;
+  </StoreDisclosure>;
 }

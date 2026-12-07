@@ -82,15 +82,16 @@ export default function OperationsWorkbench({ state, execute, onStore, tab, onTa
         </select></label>
       </div>
       <h3>可操作门店 · {state.stores.length} 家</h3>
-      {state.stores.filter(row => row.store.authorization.length && (!region || row.store.region === region) && (!format || row.store.format === format) &&
+      <div className="ops-store-cards">{state.stores.filter(row => row.store.authorization.length && (!region || row.store.region === region) && (!format || row.store.format === format) &&
         (!dataCondition || (dataCondition === 'ready') === (row.store.authorization.includes('ledger') && row.inventory.some(item => item.total.quality === 'effective')))).map(row => {
         const facts = selectStoreFacts(state, row.store.storeId, 'admin');
-        return <details className="r4-panel" key={row.store.storeId}><summary>{row.store.name} · {row.store.region}</summary>
+        return <article className="r4-panel" key={row.store.storeId}><h4>{row.store.name}</h4>
+          <small>{row.store.region}</small>
           <p>{row.store.storeId} · {row.store.format} · {row.store.areaM2} ㎡</p>
           <p>{facts.canSeeLedger ? `已核实 ${facts.effectiveCount} 款` : '货盘未授权'} · {facts.canSeePurchase ? '采购已授权' : '采购未授权'} · {facts.canSeeOperations ? '运营已授权' : '运营未授权'}</p>
           <button className="button secondary small" onClick={() => onStore(row.store.storeId)}>查看门店档案</button>
-        </details>;
-      })}
+        </article>;
+      })}</div>
       <h3>只读合成样本 · {overview.samples} 家</h3>
       <p>彩华内部 {state.peerSamples.filter(row => row.source === 'internal').length} 家，外部可比 {state.peerSamples.filter(row => row.source === 'external').length} 家。</p>
       {state.products.filter(product => state.peerSamples.some(sample => sample.observations.some(row => row.skuId === product.skuId))).map(product => {

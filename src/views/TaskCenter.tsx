@@ -6,6 +6,7 @@ import type { Order, Product, SkuId, StoreLedger, Task } from '../domain/types';
 import { formatSimulationTime } from '../selectors/storeFacts';
 import { CartPanel } from './DecisionBoard';
 import type { ExecuteCommand } from './InventoryWorkbench';
+import { StoreDisclosure } from './StoreDisclosure';
 import './task-center.css';
 
 const tabs = { suggestions: '待确认建议', purchase: '采购与订单', shop: '店内任务', verification: '库存核验', activity: '活动与试卖', followup: '跟进复核', history: '执行历史' };
@@ -18,10 +19,10 @@ const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
 
 export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false, canSeePurchase = true,
-  initialTab, taskId }: {
+  initialTab, taskId, orderId }: {
   ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; now: number;
   execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean; canSeePurchase?: boolean;
-  initialTab?: TaskTab; taskId?: string;
+  initialTab?: TaskTab; taskId?: string; orderId?: string;
 }) {
   const [tab, setTab] = useState<TaskTab>(initialTab ?? (limited ? 'purchase' : 'suggestions'));
   const { tasks, store } = ledger;
@@ -48,29 +49,29 @@ export default function TaskCenter({ ledger, products, events, now, execute, onV
     </>}
     {tab === 'purchase' && canSeePurchase && <>
       {ledger.orders.length === 0 && <p className="fact-empty">暂无已确认订单。</p>}
-      {[...ledger.orders].reverse().map(order => <OrderCard order={order} ledger={ledger} products={products} key={order.orderId} now={now} execute={execute} />)}
-      <details className="r4-panel"><summary>确认或查看采购草稿</summary><CartPanel ledger={ledger} products={products} execute={execute} /></details>
+      {[...ledger.orders].reverse().map(order => <OrderCard order={order} ledger={ledger} products={products} key={order.orderId} now={now} execute={execute} focused={order.orderId === orderId} />)}
+      <StoreDisclosure className="r4-panel" title="确认或查看进货清单"><CartPanel ledger={ledger} products={products} execute={execute} /></StoreDisclosure>
     </>}
     {tab === 'shop' && execute && <SaleForm ledger={ledger} products={products} execute={execute} />}
     {tab !== 'suggestions' && subset.length === 0 && <p className="fact-empty">当前栏目没有{tab === 'history' ? '已结束' : '待处理'}任务。</p>}
     {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify}
       focused={task.taskId === taskId} />)}
     {tab === 'history' && <>
-      {canSeePurchase && <details className="r4-panel"><summary>收货记录</summary>
+      {canSeePurchase && <StoreDisclosure className="r4-panel" title="收货记录">
         {!ledger.receipts.length && <p>暂无收货。</p>}
-        {[...ledger.receipts].reverse().map(receipt => <div className="r4-simple" key={receipt.receiptId}>
-          <strong>{formatSimulationTime(receipt.receivedAt)} · {receipt.receiptId}</strong><small>订单 {receipt.orderId}</small>
+        {[...ledger.receipts].reverse().map(receipt => <div className="r4-simple" key={receipt.receiptId} data-receipt-id={receipt.receiptId} data-order-id={receipt.orderId}>
+          <strong>{formatSimulationTime(receipt.receivedAt)}{!execute && ` · ${receipt.receiptId}`}</strong>{!execute && <small>订单 {receipt.orderId}</small>}
           {receipt.lines.map(line => <p key={line.skuId}>{products.find(row => row.skuId === line.skuId)?.name} · 实收 {line.units}</p>)}
         </div>)}
-      </details>}
-      <details className="r4-panel"><summary>业务事件记录</summary>
+      </StoreDisclosure>}
+      <StoreDisclosure className="r4-panel" title={execute ? '经营记录' : '业务事件记录'}>
         {timeline.length === 0 && <p>暂无业务事件。</p>}
-        {[...timeline].reverse().map(event => <div className="r4-simple" key={event.eventId}>
+        {[...timeline].reverse().map(event => <div className="r4-simple" key={event.eventId} data-event-id={event.eventId}>
           <strong>{formatSimulationTime(event.occurredAt)} · {eventName(event)}</strong>
-          <small>{event.entityRefs.join(' · ')}</small>
+          {!execute && <small>{event.entityRefs.join(' · ')}</small>}
           {event.type === 'scheduled-event-skipped' && <p>{event.payload.reason}</p>}
         </div>)}
-      </details>
+      </StoreDisclosure>
     </>}
   </section>;
 }
@@ -90,8 +91,8 @@ function eventName(event: BusinessEvent) {
   return labels[event.type];
 }
 
-function OrderCard({ order, ledger, products, now, execute }: {
-  order: Order; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand;
+function OrderCard({ order, ledger, products, now, execute, focused }: {
+  order: Order; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; focused?: boolean;
 }) {
   const [quantities, setQuantities] = useState<Partial<Record<SkuId, string>>>({});
   const [shortage, setShortage] = useState('');
@@ -106,17 +107,16 @@ function OrderCard({ order, ledger, products, now, execute }: {
     const units = Number(quantities[line.skuId] ?? '');
     return !Number.isSafeInteger(units) || units < 0 || units > remainingUnits(line);
   });
-  return <details className="r4-panel" data-order-id={orderId} data-order-status={order.status}>
-    <summary><strong>{order.channel === 'external' ? '外采' : '模拟平台'}订单 · {orderLabels[order.status]}</strong>
-      <span>未收 {order.lines.reduce((units, line) => units + remainingUnits(line), 0)}</span></summary>
-    <small>订单编号 {orderId}</small>
-    <p>预计到货 {formatSimulationTime(order.expectedAt)}</p>
+  const title = <><span><strong>{order.channel === 'external' ? '其他渠道' : '悦合集'}订单</strong><small>预计 {formatSimulationTime(order.expectedAt)} 到货</small></span>
+    <span className={`store-tag ${order.status === 'completed' ? 'success' : order.status === 'exception' ? 'warning' : ''}`}>{orderLabels[order.status]}</span></>;
+  return <StoreDisclosure className="r4-panel order-ticket" data-order-id={orderId} data-order-status={order.status} title={title} defaultOpen={focused}>
+    {!execute && <small>订单编号 {orderId}</small>}
     {order.shortageNote && <p className="r3-warning">缺货说明 {order.shortageNote}</p>}
     {order.lines.map(line => {
       const product = products.find(row => row.skuId === line.skuId)!;
       return <div className="r4-simple" key={line.skuId}>
         <strong>{product.name}</strong>
-        {line.planId && <small>彩华商业推广 · {line.planId} · v{line.planRevision}</small>}
+        {line.planId && <small data-plan-id={line.planId}>彩华商业推广{!execute && ` · ${line.planId} · v${line.planRevision}`}</small>}
         <p>下单 {line.units} · 已收 {line.receivedUnits} · 已取消 {line.cancelledUnits} · 未收 {remainingUnits(line)} {product.retailUnit}</p>
         {execute && isOpenOrder(order) && remainingUnits(line) > 0 &&
           <label className="r2-field">{product.name}本次数量（{product.retailUnit}）<input type="number" min="0" max={remainingUnits(line)} step="1"
@@ -149,7 +149,7 @@ function OrderCard({ order, ledger, products, now, execute }: {
           commandId: nextId() })}>安排补送</button>
       </div>}
     </>}
-  </details>;
+  </StoreDisclosure>;
 }
 
 function TaskCard({ task, ledger, products, now, execute, onVerify, focused }: {
@@ -163,9 +163,9 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused }: {
   const due = task.type === 'trial' || task.type === 'pause-review';
   const active = task.status === 'pending' || task.status === 'working';
   const action = (type: 'start-task' | 'complete-task') => execute?.({ type, storeId, taskId, commandId: nextId() });
-  return <details className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type} open={focused || undefined}>
-    <summary><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span>{taskLabels[task.status]}</span></summary>
-    <small>任务编号 {taskId}</small>
+  return <StoreDisclosure className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type} defaultOpen={focused}
+    title={<><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span className="store-tag">{taskLabels[task.status]}</span></>}>
+    {!execute && <small>任务编号 {taskId}</small>}
     <p>计划时间 {formatSimulationTime(task.dueAt)}</p>
     {task.type === 'shelf-transfer' && <p>从{ledger.locations.find(row => row.locationId === task.payload.fromLocationId)?.name}移至{ledger.locations.find(row => row.locationId === task.payload.toLocationId)?.name} · {task.payload.units} {product?.retailUnit}</p>}
     {task.type === 'purchase' && <p>随关联订单更新状态。</p>}
@@ -185,7 +185,7 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused }: {
         if (execute({ type: 'record-task-feedback', storeId, taskId, note, commandId: nextId() })) setNote('');
       }}>保存反馈</button>
     </div>}
-  </details>;
+  </StoreDisclosure>;
 }
 
 function SaleForm({ ledger, products, execute }: { ledger: StoreLedger; products: Product[]; execute: ExecuteCommand }) {
@@ -193,7 +193,7 @@ function SaleForm({ ledger, products, execute }: { ledger: StoreLedger; products
   const [units, setUnits] = useState('');
   const available = products.filter(product => ledger.assortment.some(row => row.skuId === product.skuId &&
     (row.status === 'active' || row.status === 'trial' && ledger.tasks.some(task => task.type === 'trial' && task.status === 'working' && task.payload.skuId === row.skuId))));
-  return <details className="r4-panel"><summary>模拟销售登记</summary>
+  return <StoreDisclosure className="r4-panel" title="模拟销售登记">
     <label className="r2-field">销售商品<select value={skuId} onChange={event => setSkuId(available.find(row => row.skuId === event.target.value)?.skuId ?? '')}>
       <option value="">选择在售商品</option>{available.map(product => <option key={product.skuId} value={product.skuId}>{product.name}</option>)}
     </select></label>
@@ -202,5 +202,5 @@ function SaleForm({ ledger, products, execute }: { ledger: StoreLedger; products
       const id = nextId();
       if (skuId && execute({ type: 'record-sale', storeId: ledger.store.storeId, skuId, units: Number(units), saleId: 'sale-' + id, commandId: id })) setUnits('');
     }}>确认模拟销售</button>
-  </details>;
+  </StoreDisclosure>;
 }

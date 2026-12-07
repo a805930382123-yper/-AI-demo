@@ -2,24 +2,33 @@
 
 :root {
   font-family: "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
-  color: #172820;
-  background: #eef3ef;
+  color: #1D2129;
+  background: #F5F6F7;
   font-synthesis: none;
-  --ink: #172820;
-  --muted: #5d6d63;
-  --line: #dce6de;
-  --green: #19533c;
-  --green-deep: #153e2f;
-  --mint: #e7f2e9;
-  --warm: #a5461b;
-  --warm-bg: #fff0e4;
+  --brand-red: #E53935;
+  --brand-red-deep: #C62828;
+  --brand-orange: #FF7847;
+  --brand-gold: #F6B61E;
+  --brand-header-grad: linear-gradient(135deg, #F04134 0%, #FF7847 100%);
+  --brand-tint: #FFF3F1;
+  --brand-border: #F5C2BE;
+  --bg-page: #F5F6F7;
+  --bg-card: #FFFFFF;
+  --ink: #1D2129;
+  --muted: #6B7280;
+  --line: #E8EAEE;
+  --green: var(--brand-red);
+  --green-deep: var(--brand-red-deep);
+  --mint: var(--brand-tint);
+  --warm: #B45309;
+  --warm-bg: #FFFBEB;
   --white: #fff;
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #28785d; outline-offset: 3px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--brand-red-deep); outline-offset: 3px; }
 h1, h2, h3, p { margin: 0; }
 svg { flex-shrink: 0; }
 strong, b { font-weight: 700; }
@@ -28,10 +37,10 @@ strong, b { font-weight: 700; }
 .button.small { min-height: 36px; border-radius: 8px; font-size: 12px; }
 .button.primary { color: #fff; background: var(--green); }
 .button.primary:not(:disabled):hover { background: var(--green-deep); }
-.button.secondary { color: var(--green); background: #f5fbf6; border-color: #cbded0; }
+.button.secondary { color: var(--brand-red-deep); background: var(--brand-tint); border-color: var(--brand-border); }
 .button.secondary:not(:disabled):hover { background: var(--mint); }
 .button.subtle { color: var(--muted); }
-.button.subtle:not(:disabled):hover, .icon-button:not(:disabled):hover { background: #edf4ef; color: var(--green); }
+.button.subtle:not(:disabled):hover, .icon-button:not(:disabled):hover { background: var(--brand-tint); color: var(--brand-red-deep); }
 .icon-button { flex: 0 0 auto; display: grid; place-items: center; height: 40px; width: 40px; border: none; border-radius: 10px; background: transparent; color: var(--green); }
 .badge { display: inline-flex; align-items: center; white-space: nowrap; width: fit-content; min-height: 22px; border-radius: 5px; padding: 2px 8px; background: #eaf2ed; color: #285740; font-size: 11px; font-weight: 700; }
 .badge.neutral { color: #52645a; background: #edf1ee; }
@@ -72,7 +81,7 @@ strong, b { font-weight: 700; }
 .walkthrough nav button.selected > span { color: #fff; background: var(--green); }
 .walkthrough p { display: flex; align-items: center; gap: 7px; color: #426151; font-size: 12px; }
 
-.mobile-stage { display: grid; justify-items: center; padding: 20px 14px 25px; background: radial-gradient(ellipse at 50% 35%, #fbfcfa 0%, #ebf3ed 72%); }
+.mobile-stage { display: grid; justify-items: center; padding: 20px 14px 25px; background: var(--bg-page); }
 .mobile-stage { --phone-height: clamp(532px, calc(100dvh - 177px), 850px); }
 .mobile-stage[hidden] { display: none; }
 .phone { position: relative; display: flex; flex-direction: column; width: min(390px, 100%); height: var(--phone-height); overflow: hidden; border: 5px solid #18342a; border-radius: 35px; background: #f4f7f4; box-shadow: 0 18px 42px #193e2927, 0 0 0 1px #19392b; }

@@ -5,11 +5,14 @@ import type { Product, PurchaseCalculation, Recommendation, RecommendationKind, 
 import { Quantity } from '../Quantity';
 import { formatSimulationTime } from '../selectors/storeFacts';
 import type { ExecuteCommand } from './InventoryWorkbench';
+import { StoreDisclosure } from './StoreDisclosure';
+import { storeRecommendationCopy } from './StoreToday';
 import './decision-board.css';
 
 const newCommandId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const currency = (cents: number) => '¥' + (cents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-const labels = { replenish: '日常进货', pause: '暂停进货', clear: '促销活动', introduce: '新品试卖', holiday: '节日与天气', cart: '采购草稿' };
+const labels = { replenish: '日常进货', pause: '暂停进货', clear: '促销活动', introduce: '新品试卖', holiday: '节日与天气', cart: '进货清单' };
+export type DecisionSection = keyof typeof labels;
 const groups: Record<Exclude<keyof typeof labels, 'cart'>, RecommendationKind[]> = {
   replenish: ['verify', 'shelf', 'replenish', 'estimate'], pause: ['pause'], clear: ['quarantine', 'expiry'], introduce: ['trial'], holiday: ['holiday'],
 };
@@ -56,23 +59,23 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
     type: 'decide-recommendation', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision, choice, reason,
     commandId: newCommandId(),
   });
-  return <details className="fact-row r3-card" data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type}>
-    <summary>
+  const title = <>
       <div><strong>{rec.title}</strong><small>{priority[rec.priority]} · {confidence[rec.confidence]}</small></div>
       <div className="r3-card-value">{purchase ? <strong>{purchase.recommendedPacks} 箱 · {currency(purchase.amountCents)}</strong> :
         typeof rec.payload.units === 'number' ? <strong>{rec.payload.units} {product.retailUnit}</strong> : typeof rec.payload.pauseDays === 'number' ? <strong>{rec.payload.pauseDays} 天</strong> : null}
-        {rec.payload.expansion === 'P2' && <small>P2 扩展</small>}</div>
-    </summary>
+        {rec.payload.expansion === 'P2' && <small>{execute ? '清货参考' : 'P2 扩展'}</small>}</div>
+    </>;
+  const content = <>
     <div className="r3-card-body">
-      {rec.rationale.map(text => <p key={text}>{text}</p>)}
+      {execute ? <p>{storeRecommendationCopy(rec, product)}</p> : rec.rationale.map(text => <p key={text}>{text}</p>)}
       {purchase && <Quote line={purchase} product={product} timeline />}
-      <details className="r3-forecast"><summary>建议依据与版本</summary>
+      {!execute && <details className="r3-forecast"><summary>建议依据与版本</summary>
         <p>编号 {rec.recommendationId}</p>
         <p>规则 {rec.ruleVersion} · 建议版本 {rec.revision} · 档案版本 {rec.dataVersion}</p>
         {rec.linkedIssueIds.length > 0 && <p>关联问题 {rec.linkedIssueIds.join('、')}</p>}
         {rec.memoryRefs.length > 0 && <p>记忆引用 {rec.memoryRefs.join('、')}</p>}
         <p>证据 {rec.evidenceRefs.join('、') || '暂无'}</p>
-      </details>
+      </details>}
       {execute && <>
         <div className="r2-tabs">
           {rec.type === 'verify' && onVerify && <button className="button primary small" onClick={() => onVerify(rec.skuId)}>核验此商品</button>}
@@ -80,7 +83,7 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
             <button className="button primary small" disabled={checkoutIds.has(rec.recommendationId)} onClick={() => execute({
               type: 'add-to-cart', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision,
               commandId: newCommandId(),
-            })}>{checkoutIds.has(rec.recommendationId) ? '已加入采购草稿' : '加入采购草稿'}</button> :
+            })}>{checkoutIds.has(rec.recommendationId) ? '已加入进货清单' : '加入进货清单'}</button> :
             rec.type !== 'verify' && <button className="button primary small" onClick={() => decide('accept')}>{rec.type === 'pause' ? '确认暂停 14 天' : '采纳建议'}</button>}
           <button className="button subtle small" onClick={() => setChoosing(!choosing)}>暂缓或拒绝</button>
         </div>
@@ -91,14 +94,16 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
         </>}
       </>}
     </div>
-  </details>;
+  </>;
+  return execute ? <StoreDisclosure className="fact-row r3-card stock-item" data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type} title={title}>{content}</StoreDisclosure> :
+    <details className="fact-row r3-card" data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type}><summary>{title}</summary>{content}</details>;
 }
 
-export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialCart = false }: {
+export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialSection = 'replenish' }: {
   ledger: StoreLedger; products: Product[]; now: number;
-  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; initialCart?: boolean;
+  execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; initialSection?: DecisionSection;
 }) {
-  const [section, setSection] = useState<keyof typeof labels>(initialCart ? 'cart' : 'replenish');
+  const [section, setSection] = useState<DecisionSection>(initialSection);
   const owner = execute !== undefined;
   const currentCart = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
   const cartRecommendationIds = new Set(currentCart?.linkedRecommendationIds);
@@ -118,7 +123,7 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
       key={rec.recommendationId} checkoutIds={cartRecommendationIds} execute={execute} onVerify={onVerify} />)}
     {section === 'replenish' && owner && <PurchaseFeedback ledger={ledger} products={products} now={now} execute={execute} />}
     {section === 'cart' && <CartPanel ledger={ledger} products={products} execute={execute} />}
-    {ledger.recommendations.some(row => row.status !== 'pending') && <details className="r3-history">
+    {!owner && ledger.recommendations.some(row => row.status !== 'pending') && <details className="r3-history">
       <summary>建议决策与版本记录</summary>
       {[...ledger.recommendations].reverse().filter(row => row.status !== 'pending').map(rec => <div className="r3-record" key={rec.recommendationId}>
         <strong>{rec.title} · {recState[rec.status]}</strong><small>{rec.recommendationId}</small>
@@ -169,7 +174,7 @@ export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; 
             commandId: newCommandId() });
           return <div key={line.skuId} className="r3-record" data-cart-sku={line.skuId}>
             <strong>{product.name} · {line.orderPacks} 箱</strong><p>规则建议 {line.recommendedPacks} 箱</p>
-            {line.planId && <p>彩华商业推广 · {line.planId} · v{line.planRevision}</p>}
+            {line.planId && <p data-plan-id={line.planId}>彩华商业推广{!execute && ` · ${line.planId} · v${line.planRevision}`}</p>}
             {execute && cart.status === 'editing' && <Quantity item={{ name: product.name, unit: '箱' }} qty={line.orderPacks} minimum={0} maximum={9999} update={packs => {
               if (packs !== line.orderPacks) edit(packs);
             }} />}
@@ -186,10 +191,10 @@ export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; 
         </div>}
         {cart.status === 'editing' && <p>确认草稿会预留采购需求。确认模拟下单后才计入在途。</p>}
         {cart.status === 'handed-off' && ledger.orders.filter(row => row.cartId === cart.cartId).map(order =>
-          <p key={order.orderId}>订单 {order.orderId} · 计划 {formatSimulationTime(order.expectedAt)} 到货</p>)}
+          <p key={order.orderId} data-order-id={order.orderId}>{execute ? '已下单' : `订单 ${order.orderId}`} · 计划 {formatSimulationTime(order.expectedAt)} 到货</p>)}
       </article>;
     })}
-    {ledger.tasks.length > 0 && <details className="r3-history"><summary>已确认经营任务</summary>
+    {!execute && ledger.tasks.length > 0 && <details className="r3-history"><summary>已确认经营任务</summary>
       {ledger.tasks.map(task => <div key={task.taskId} className="r3-record" data-task-type={task.type}>
         <strong>{task.type === 'pause-review' ? '暂停进货复核' : task.type === 'purchase' ? '采购确认' : task.type === 'shelf-transfer' ? '从后仓补架' : '现场核对'}</strong>
         <p>{task.status === 'pending' ? '待执行' : task.status === 'waiting' ? '等待履约' : task.status === 'cancelled' ? '已取消' : '已记录'} · {formatSimulationTime(task.dueAt)}</p>
@@ -208,8 +213,7 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
   const [noIncoming, setNoIncoming] = useState(false);
   const apply = (body: Command) => execute(body);
   return <>
-    <details className="r3-history">
-      <summary>外部采购报备</summary>
+    <StoreDisclosure className="r3-history" title="其他渠道进货登记（非悦合集下单）">
       <div className="r3-options">
         <label htmlFor="external-sku">商品</label><select id="external-sku" value={skuId} onChange={event => {
           const product = products.find(row => row.skuId === event.target.value);
@@ -232,9 +236,8 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
           commandId: newCommandId(),
         })}>确认报备</button>}
       </div>)}
-    </details>
-    {active.length > 0 && !ledger.store.dataSources.includes('POS') && <details className="r3-history">
-      <summary>补充估计销量</summary>
+    </StoreDisclosure>
+    {active.length > 0 && !ledger.store.dataSources.includes('POS') && <StoreDisclosure className="r3-history" title="补充估计销量">
       <div className="r3-options">
         <label htmlFor="estimate-sku">在售商品</label><select id="estimate-sku" value={skuId} onChange={event => {
           const product = active.find(row => row.skuId === event.target.value);
@@ -248,6 +251,6 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
           commandId: newCommandId(),
         })}>保存销量估计</button>
       </div>
-    </details>}
+    </StoreDisclosure>}
   </>;
 }

@@ -5,6 +5,7 @@ import type { LocationId, Product, SkuId, StoreLedger } from '../domain/types';
 import { formatSimulationTime } from '../selectors/storeFacts';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
+import { storeRecommendationCopy } from './StoreToday';
 
 export default function StoreQuestions({ ledger, products, now, execute, onDiagnosis, onPurchase }: {
   ledger: StoreLedger; products: Product[]; now: number; execute: ExecuteCommand;
@@ -47,12 +48,11 @@ export default function StoreQuestions({ ledger, products, now, execute, onDiagn
     {answer && <article className="r4-panel r6-answer" aria-label={answer.command ? '操作预览' : '问答结果'}>
       <strong>{answer.summary}</strong>
       {answer.recommendation && <>
-        {answer.recommendation.purchase && <p>{answer.recommendation.purchase.recommendedPacks} 箱 · {money(answer.recommendation.purchase.amountCents)} ·
-          净缺口 {answer.recommendation.purchase.netUnits} · 建议版本 {answer.recommendation.revision}</p>}
-        {answer.recommendation.rationale.map(row => <p key={row}>{row}</p>)}
-        <small>{answer.recommendation.recommendationId}</small>
+        {answer.recommendation.purchase && <p>{answer.recommendation.purchase.recommendedPacks} 箱 · {money(answer.recommendation.purchase.amountCents)}</p>}
+        <p data-recommendation-id={answer.recommendation.recommendationId}>{storeRecommendationCopy(answer.recommendation,
+          products.find(product => product.skuId === answer.recommendation!.skuId)!)}</p>
       </>}
-      {answer.issues?.map(issue => <p key={issue.issueId}>{issue.title} · {issue.issueId}</p>)}
+      {answer.issues?.map(issue => <p key={issue.issueId} data-issue-id={issue.issueId}>{issue.title}</p>)}
       {answer.area !== undefined && <button className="button secondary small" onClick={() => onDiagnosis(answer.area!)}>前往区域诊断</button>}
       {answer.command?.type === 'report-external-purchase' && <p>预计时间 {formatSimulationTime(answer.command.expectedAt)}</p>}
       {answer.command && !done && <button className="button primary small" onClick={() => {

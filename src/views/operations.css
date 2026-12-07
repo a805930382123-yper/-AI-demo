@@ -7,11 +7,14 @@
 
 .r5-metrics > div {
   padding: 10px;
-  background: #f3f8f5;
+  background: var(--bg-page);
   border-radius: 8px;
 }
 
-.r5-metrics dt { color: #3c6251; font-size: 0.8rem; }
+.r5-metrics dt { color: var(--muted); font-size: 0.8rem; }
 .r5-metrics dd { margin: 3px 0 0; font-weight: 700; }
-.r5-fieldset { border: 1px solid #d1e3d8; border-radius: 8px; margin: 12px 0; }
+.r5-fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
 .r5-fieldset legend { padding: 0 4px; }
+.ops-store-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.ops-store-cards h4 { margin: 0; font-weight: 700; }
+.ops-store-cards p { margin-block: 6px; }

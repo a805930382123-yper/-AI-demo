@@ -8,6 +8,7 @@ import { platformStorePlans } from '../selectors/operations';
 import { formatSimulationTime } from '../selectors/storeFacts';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
+import { StoreDisclosure } from './StoreDisclosure';
 
 const permissions: Record<AuthorizationScope, string> = { operations: '运营活动与复盘', ledger: '经营货盘与诊断', purchase: '采购与收货', onboarding: '门店建档状态' };
 const memoryState = { candidate: '待明确确认', active: '已生效', corrected: '历史版本', withdrawn: '已撤回', expired: '已失效' };
@@ -26,9 +27,9 @@ export function StoreCampaigns({ state, ledger, execute, onPurchase }: {
       const respond = (action: 'view' | 'accept' | 'decline') => execute({ type: 'respond-platform-plan', planId: plan.planId, revision: plan.revision,
         storeId: ledger.store.storeId, action, reason: action === 'decline' ? reasons[key] : undefined, commandId: operationsId() });
       return <article className="r4-panel" key={key} data-store-plan={key}>
-        <h3>{resource.name}</h3><p>彩华商业推广 · {resource.trialDays ?? 7} 天 · v{plan.revision}</p>
-        <small>{plan.planId} · {plan.start} 至 {plan.end}</small>
-        {!open && <p>{plan.status === 'withdrawn' ? '该版本已撤回' : '该版本已停止接收响应'}</p>}
+        <h3>{resource.name}</h3><p>彩华商业推广 · {resource.trialDays ?? 7} 天</p>
+        <small>{plan.start} 至 {plan.end}</small>
+        {!open && <p>{plan.status === 'withdrawn' ? '活动已撤回' : '活动已停止报名'}</p>}
         {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond('view')}>查看计划</button>}
         {response.status !== 'unseen' && <p>{resource.conditions}{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>}
         {response.status === 'viewed' && open && <>
@@ -36,7 +37,7 @@ export function StoreCampaigns({ state, ledger, execute, onPurchase }: {
           <div className="r2-tabs"><button className="button primary small" onClick={() => respond('accept')}>采纳此计划</button>
             <button className="button secondary small" onClick={() => respond('decline')}>拒绝此计划</button></div>
         </>}
-        {response.status === 'accepted' && <><p>已采纳</p>{resource.initialPacks && <button className="button secondary small" onClick={onPurchase}>前往采购草稿</button>}</>}
+        {response.status === 'accepted' && <><p>已采纳</p>{resource.initialPacks && <button className="button secondary small" onClick={onPurchase}>查看进货清单</button>}</>}
         {response.status === 'declined' && <p>已拒绝{response.reason && ` · ${response.reason}`}</p>}
       </article>;
     })}
@@ -53,9 +54,9 @@ export function TrialReviews({ state, ledger, execute }: { state: BusinessState;
       const evaluation = trialEvaluation(ledger, task, state.clock.now);
       const trial = evaluation.trial;
       const status = { observing: '观察中', ready: '待复盘', evaluated: '已复盘', insufficient: '数据不足' }[evaluation.status];
-      return <details className="r4-panel" key={task.taskId} data-evaluation-status={evaluation.status}>
-        <summary><strong>{state.products.find(row => row.skuId === task.payload.skuId)?.name}试卖</strong><span>{status}</span></summary>
-        <p>任务 {task.taskId} · {task.status}</p>
+      return <StoreDisclosure className="r4-panel" key={task.taskId} data-evaluation-status={evaluation.status} data-task-id={task.taskId}
+        title={<><strong>{state.products.find(row => row.skuId === task.payload.skuId)?.name}试卖</strong><span className="store-tag">{status}</span></>}>
+        {!execute && <p>任务 {task.taskId} · {task.status}</p>}
         <p>{formatSimulationTime(evaluation.observationWindow.startsAt)} 至 {formatSimulationTime(evaluation.observationWindow.endsAt)}</p>
         {trial && <dl className="r5-metrics">
           {Object.entries({ 实收: trial.received, 已售: trial.sold, 余货: trial.remaining, 售罄率: `${Math.round((trial.sellThrough ?? 0) * 100)}%`,
@@ -65,10 +66,10 @@ export function TrialReviews({ state, ledger, execute }: { state: BusinessState;
         {evaluation.expected !== undefined && trial?.sellThrough !== null && trial?.sellThrough !== undefined &&
           <p>目标 {evaluation.expected * 100}% · {trial.sellThrough >= evaluation.expected ? '达成' : '未达成'}</p>}
         <p>{evaluation.metricDefinition}</p>
-        <small>{evaluation.evidenceRefs.join(' · ')}</small>
+        {!execute && <small>{evaluation.evidenceRefs.join(' · ')}</small>}
         {execute && evaluation.status === 'ready' && <button className="button primary small" onClick={() => execute({ type: 'review-trial',
           storeId: ledger.store.storeId, taskId: task.taskId, commandId: operationsId() })}>确认试卖复盘</button>}
-      </details>;
+      </StoreDisclosure>;
     })}
   </section>;
 }
@@ -97,17 +98,21 @@ export function StorePreferences({ state, ledger, execute }: { state: BusinessSt
     {execute && <div className="r4-panel">
       <label className="r2-field">新品首次试卖上限（箱）<input type="number" min="0" step="1" value={max} onChange={event => setMax(event.target.value)} /></label>
       <label className="r2-field">关联复盘（选填）<select value={basis} onChange={event => setBasis(event.target.value)}>
-        <option value="">店主直接提出</option>{ledger.evaluations.map(row => <option key={row.evaluationId} value={row.evaluationId}>{row.taskId}</option>)}
+        <option value="">店主直接提出</option>{ledger.evaluations.map(row => {
+          const task = ledger.tasks.find(task => task.taskId === row.taskId);
+          const product = state.products.find(product => product.skuId === task?.payload.skuId);
+          return <option key={row.evaluationId} value={row.evaluationId}>{product?.name ?? '试卖'} · {formatSimulationTime(row.observationWindow.endsAt)}</option>;
+        })}
       </select></label>
       <button className="button secondary small" disabled={!max || !Number.isSafeInteger(Number(max)) || Number(max) < 0} onClick={() =>
         execute({ type: 'propose-trial-memory', storeId, maxPacks: Number(max), evaluationId: basis || undefined, commandId: operationsId() })}>新增候选记忆</button>
     </div>}
     {!ledger.memories.length && <p className="fact-empty">暂无门店记忆。</p>}
-    {[...ledger.memories].reverse().map(row => <details className="r4-panel" key={`${row.memoryId}/${row.version}`} data-memory-status={row.status}>
-      <summary><strong>首次试卖最多 {row.value} 箱 · v{row.version}</strong><span>{memoryState[row.status]}</span></summary>
-      <p>{row.memoryId} · {row.scope}</p>
+    {[...ledger.memories].reverse().map(row => <StoreDisclosure className="r4-panel" key={`${row.memoryId}/${row.version}`} data-memory-status={row.status} data-memory-id={row.memoryId}
+      title={<><strong>首次试卖最多 {row.value} 箱{!execute && ` · v${row.version}`}</strong><span className="store-tag">{memoryState[row.status]}</span></>}>
+      {!execute && <p>{row.memoryId} · {row.scope}</p>}
       {row.confirmedAt !== undefined && <p>确认时间 {formatSimulationTime(row.confirmedAt)}</p>}
-      <small>{row.sourceRefs.join(' · ')}</small>
+      {!execute && <small>{row.sourceRefs.join(' · ')}</small>}
       {execute && <div className="r2-tabs">
         {row.status === 'candidate' && <button className="button primary small" onClick={() => change(row, 'confirm')}>确认长期约束</button>}
         {row.status === 'active' && <button className="button secondary small" onClick={() => setEdit({ memoryId: row.memoryId, value: String(row.value) })}>纠正箱数</button>}
@@ -119,9 +124,9 @@ export function StorePreferences({ state, ledger, execute }: { state: BusinessSt
           if (change(row, 'correct', Number(edit.value))) setEdit(undefined);
         }}>确认纠正</button>
       </>}
-    </details>)}
+    </StoreDisclosure>)}
     <h3>商品需求与试卖空间</h3>
-    {ledger.demandSignals.filter(row => row.skuId).map(row => <p key={row.signalId}>{state.products.find(product => product.skuId === row.skuId)?.name} · 已确认需求 · {row.signalId}</p>)}
+    {ledger.demandSignals.filter(row => row.skuId).map(row => <p key={row.signalId} data-signal-id={row.signalId}>{state.products.find(product => product.skuId === row.skuId)?.name} · 已确认需求{!execute && ` · ${row.signalId}`}</p>)}
     {execute && <div className="r4-panel">
       <label className="r2-field">顾客需求商品<select value={demandSku} onChange={event => setDemandSku(trialProducts.find(row => row.skuId === event.target.value)!.skuId)}>
         {trialProducts.map(row => <option key={row.skuId} value={row.skuId}>{row.name}</option>)}
