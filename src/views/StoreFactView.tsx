@@ -7,7 +7,7 @@ import { DiagnosisPanel } from './DiagnosisPanel';
 import DecisionBoard, { type DecisionSection } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
-import { HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
+import { HubEventTimeline, HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
 import StoreCheckout, { StoreBag } from './StoreCheckout';
 import StoreDialog from './StoreDialog';
@@ -122,7 +122,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {showProducts && rows.map(row => {
         const { skuId, name, retailUnit, packSize } = row.product;
         const title = <>
-            <div><strong>{name}</strong><small>{!owner && <>{skuId} · </>}{packSize} {retailUnit}/箱</small></div>
+            <div><strong>{name}</strong><small>{view === 'hub' && <>{skuId} · </>}{packSize} {retailUnit}/箱</small></div>
             <div><strong>{stockText(row.total?.quality === 'effective' || row.total?.quality === 'estimated' ? row.total.quantity : null, retailUnit)}</strong>
               <small>{row.status === 'historical' ? '历史采购关联' : labels[row.total?.quality ?? 'unknown']}</small></div>
           </>;
@@ -144,7 +144,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
             </li>)}
           </ul>}
           </>;
-        return owner ? <StoreDisclosure className="fact-row stock-item" key={skuId} data-sku={skuId} title={title}>{content}</StoreDisclosure> :
+        return view !== 'hub' ? <StoreDisclosure className="fact-row stock-item" key={skuId} data-sku={skuId} title={title}>{content}</StoreDisclosure> :
           <details className="fact-row" key={skuId} data-sku={skuId}><summary>{title}</summary>{content}</details>;
       })}
       {showProducts && facts.history.length > 0 && <section className="fact-history">
@@ -156,21 +156,18 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {!owner && facts.canSeeLedger && ledger.locations.length > 0 && <section className="fact-space" aria-label="空间档案">
         <div className="fact-overview"><h2>空间档案</h2></div>
         {ledger.locations.map(location => <details className="fact-row" key={location.locationId}>
-          <summary><strong>{location.name}</strong><small>{location.locationId}</small></summary>
+          <summary><strong>{location.name}</strong>{view === 'hub' && <small>{location.locationId}</small>}</summary>
           <dl className="fact-values">{facts.rows.flatMap(row => row.positions.filter(position => position.locationId === location.locationId).map(position =>
             <div key={row.product.skuId}><dt>{row.product.name}</dt><dd><InventoryValue fact={position} unit={row.product.retailUnit} /></dd></div>))}</dl>
           {!facts.rows.some(row => row.positions.some(position => position.locationId === location.locationId)) && <p className="fact-empty">暂无关联商品。</p>}
         </details>)}
       </section>}
-      {view === 'hub' && <details className="r4-panel"><summary>模拟盘点及交易变动</summary>
-        {events.filter(event => 'storeId' in event && event.storeId === ledger.store.storeId &&
-          (event.type === 'inventory-confirmed' || event.type === 'book-stock-synced' || event.type === 'fulfillment-recorded')).map(event =>
-          <p key={event.eventId}>{formatSimulationTime(event.occurredAt)} · {event.eventId} · {event.entityRefs.join(' · ')}</p>)}
-      </details>}
+      {view === 'hub' && <HubEventTimeline title="模拟盘点及交易变动" events={events.filter(event => 'storeId' in event && event.storeId === ledger.store.storeId &&
+        (event.type === 'inventory-confirmed' || event.type === 'book-stock-synced' || event.type === 'fulfillment-recorded'))} />}
   </>;
   const heading = <header className="fact-heading">
       <h1>{owner ? <><YueBrandMark />悦合集 · AI 经营助手</> : headings[view]}</h1>
-      <p><Store size={15} aria-hidden="true" />{facts.store.name} {!owner && <span>{facts.store.storeId}</span>}</p>
+      <p><Store size={15} aria-hidden="true" />{facts.store.name} {view === 'hub' && <span>{facts.store.storeId}</span>}</p>
       <time dateTime={new Date(facts.clock).toISOString()}>模拟时间 {formatSimulationTime(facts.clock)}</time>
     </header>;
   const primary = <nav className="r6-primary" aria-label={view === 'mobile' ? '门店主导航' : '工作台主导航'}>

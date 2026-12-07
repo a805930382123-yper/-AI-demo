@@ -4,9 +4,10 @@ import { CalendarDays, CloudRain, CloudSun, Sun } from 'lucide-react';
 import { dayMs, simulationDay } from '../domain/dates';
 import { coordinatePurchase } from '../domain/purchasePlanning';
 import type { BusinessState } from '../domain/businessState';
-import type { Product, PurchaseCalculation, PurchaseCart, Recommendation, RecommendationKind, SkuId, StoreLedger, Weather } from '../domain/types';
+import type { Product, PurchaseCalculation, PurchaseCart, Recommendation, RecommendationKind, SalesRecord, SkuId, StoreLedger, Weather } from '../domain/types';
 import { Quantity } from '../Quantity';
 import { formatSimulationTime } from '../selectors/storeFacts';
+import { HubEvidence } from './HubEvidence';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { StoreDisclosure } from './StoreDisclosure';
 import { storeRecommendationCopy } from './StoreToday';
@@ -47,7 +48,7 @@ function Quote({ line, product, timeline = false }: { line: PurchaseCalculation;
   </>;
 }
 
-function ForecastTimeline({ line }: { line: PurchaseCalculation }) {
+export function ForecastTimeline({ line }: { line: PurchaseCalculation }) {
   return <details className="r3-forecast"><summary>查看逐日库存推演</summary>
     <table><thead><tr><th>日期</th><th>来源</th><th>需求</th><th>已订</th><th>预留</th><th>日终</th></tr></thead>
       <tbody>{line.forecast.map(row => <tr key={row.date}><td>{row.date.slice(5)}</td>
@@ -57,8 +58,9 @@ function ForecastTimeline({ line }: { line: PurchaseCalculation }) {
   </details>;
 }
 
-function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
+function RecommendationCard({ rec, product, execute, checkoutIds, onVerify, sales }: {
   rec: Recommendation; product: Product; execute?: ExecuteCommand; checkoutIds: Set<string>; onVerify?: (skuId: SkuId) => void;
+  sales: Map<string, SalesRecord>;
 }) {
   const [reason, setReason] = useState('');
   const [choosing, setChoosing] = useState(false);
@@ -71,18 +73,18 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
       <div><strong>{rec.title}</strong><small>{priority[rec.priority]} · {confidence[rec.confidence]}</small></div>
       <div className="r3-card-value">{purchase ? <strong>{purchase.recommendedPacks} 箱 · {currency(purchase.amountCents)}</strong> :
         typeof rec.payload.units === 'number' ? <strong>{rec.payload.units} {product.retailUnit}</strong> : typeof rec.payload.pauseDays === 'number' ? <strong>{rec.payload.pauseDays} 天</strong> : null}
-        {rec.payload.expansion === 'P2' && <small>{execute ? '清货参考' : 'P2 扩展'}</small>}</div>
+        {rec.payload.expansion === 'P2' && <small>{execute ? '清货参考' : '扩展场景'}</small>}</div>
     </>;
   const content = <>
     <div className="r3-card-body">
-      {execute ? <p>{storeRecommendationCopy(rec, product)}</p> : rec.rationale.map(text => <p key={text}>{text}</p>)}
+      {execute ? <p>{storeRecommendationCopy(rec, product)}</p> : rec.rationale.map(text => <p key={text}>{text.replace('P2 扩展', '扩展场景')}</p>)}
       {purchase && <Quote line={purchase} product={product} timeline />}
       {!execute && <details className="r3-forecast"><summary>建议依据与版本</summary>
         <p>编号 {rec.recommendationId}</p>
         <p>规则 {rec.ruleVersion} · 建议版本 {rec.revision} · 档案版本 {rec.dataVersion}</p>
         {rec.linkedIssueIds.length > 0 && <p>关联问题 {rec.linkedIssueIds.join('、')}</p>}
         {rec.memoryRefs.length > 0 && <p>记忆引用 {rec.memoryRefs.join('、')}</p>}
-        <p>证据 {rec.evidenceRefs.join('、') || '暂无'}</p>
+        <HubEvidence refs={rec.evidenceRefs} sales={sales} />
       </details>}
       {execute && <>
         <div className="r2-tabs">
@@ -114,6 +116,7 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
 }) {
   const [section, setSection] = useState<DecisionSection>(initialSection);
   const owner = execute !== undefined;
+  const sales = new Map(ledger.sales.map(sale => [sale.eventId, sale]));
   const currentCart = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
   const cartRecommendationIds = new Set(currentCart?.linkedRecommendationIds);
   const orderRank = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
@@ -134,7 +137,7 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
     {execute && shopping.map(rec => <DailyStockCard key={rec.skuId} rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
       cart={currentCart} execute={execute} />)}
     {(section === 'holiday' && owner ? [] : recommendations.filter(rec => !shopping.includes(rec))).map(rec => <RecommendationCard rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
-      key={rec.recommendationId} checkoutIds={cartRecommendationIds} execute={execute} onVerify={onVerify} />)}
+      key={rec.recommendationId} checkoutIds={cartRecommendationIds} execute={execute} onVerify={onVerify} sales={sales} />)}
     {shopping.length > 0 && currentCart && <div className="daily-checkout"><strong>本次进货 {currency(currentCart.quotedPriceCents)}</strong>
       <button type="button" className="button primary small" onClick={onBag}>核对进货清单</button></div>}
     {section === 'replenish' && owner && <PurchaseFeedback ledger={ledger} products={products} now={now} execute={execute} />}
