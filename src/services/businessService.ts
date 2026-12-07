@@ -200,3 +200,18 @@ export function dispatchCommand(state: BusinessState, command: Command, source: 
     }
   }
 }
+
+export function dispatchCommands(state: BusinessState, steps: readonly (Command | ((state: BusinessState) => Command))[]): CommandResult & { commands: Command[] } {
+  let current = state;
+  const commands: Command[] = [];
+  const events: BusinessEvent[] = [];
+  for (const step of steps) {
+    const command = typeof step === 'function' ? step(current) : step;
+    const result = dispatchCommand(current, command);
+    if (result.status !== 'applied') return { ...result, state, commands: [], reason: result.reason ?? '该操作已记录。' };
+    current = result.state;
+    commands.push(command);
+    events.push(...result.events);
+  }
+  return { status: 'applied', state: current, events, commands };
+}

@@ -130,13 +130,14 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
     if ((task.status !== 'pending' && task.status !== 'working') || (task.type === 'trial' && (task.status !== 'working' || now < task.dueAt))) {
       return { reason: '任务当前尚不可完成。' };
     }
+    if (command.units !== undefined && task.type !== 'shelf-transfer') return { reason: '只有补架任务可以填写实补数量。' };
 
     let next: StoreLedger = { ...ledger, tasks: replace({ ...task, status: 'completed', resultRefs: [...task.resultRefs, eventId] }),
       issues: ledger.issues.map(row => task.linkedIssueIds.includes(row.issueId) && row.status !== 'resolved' ?
         { ...row, status: 'follow-up', updatedAt: now } : row) };
     if (task.type === 'shelf-transfer') {
       const item = ledger.inventory.find(row => row.skuId === task.payload.skuId);
-      const units = task.payload.units;
+      const units = command.units ?? task.payload.units;
       const from = item?.positions.find(row => row.scope === 'location' && row.locationId === task.payload.fromLocationId);
       const to = item?.positions.find(row => row.scope === 'location' && row.locationId === task.payload.toLocationId);
       if (!item || !from || !to || from === to || from.quality !== 'effective' || to.quality !== 'effective' || from.quantity === null ||

@@ -9,6 +9,9 @@ import InventoryWorkbench, { startCount, type ExecuteCommand } from './Inventory
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
 import { HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
+import StoreCheckout, { StoreBag } from './StoreCheckout';
+import StoreDialog from './StoreDialog';
+import StoreQuickStock, { type ExecuteBatch } from './StoreQuickStock';
 import { StoreDisclosure, YueBrandMark } from './StoreDisclosure';
 import StoreToday from './StoreToday';
 import TaskCenter, { type TaskTab } from './TaskCenter';
@@ -35,13 +38,13 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
   </>;
 }
 
-const screens = { today: '今日简报', ask: '经营问答', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作',
+const screens = { today: '今日简报', quickCount: '快速核对库存', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作',
   tasks: '任务中心', campaigns: '门店活动', profile: '门店资料', preferences: '记忆与授权', hubOverview: '运行总览', trace: '决策追溯',
   hubMemory: '记忆中枢', hubEvaluation: '效果评估', adminOverview: '运营总览', adminAssets: '门店列表', adminOpportunity: '经营机会',
   adminResource: '资源与策略', adminPlans: '执行与成效', adminPermissions: '数据与权限' } as const;
 export type DemoScreen = keyof typeof screens;
 const modules: Record<View, { label: string; screens: DemoScreen[] }[]> = {
-  mobile: [{ label: '今日', screens: ['today', 'ask'] }, { label: '货盘', screens: ['ledger', 'count', 'diagnosis'] },
+  mobile: [{ label: '今日', screens: ['today', 'quickCount'] }, { label: '货盘', screens: ['ledger', 'count', 'diagnosis'] },
     { label: '任务', screens: ['tasks', 'actions', 'campaigns'] }, { label: '我的', screens: ['profile', 'preferences'] }],
   hub: [{ label: '运行总览', screens: ['hubOverview'] }, { label: '数据与货盘', screens: ['ledger'] }, { label: '经营诊断', screens: ['diagnosis'] },
     { label: '决策与任务', screens: ['trace', 'actions', 'tasks'] }, { label: '记忆中枢', screens: ['hubMemory'] }, { label: '效果评估', screens: ['hubEvaluation'] }],
@@ -55,8 +58,9 @@ const mobileIcons = [House, LayoutGrid, ClipboardList, UserRound];
 const taskTabs: Record<string, TaskTab> = { purchase: 'purchase', 'shelf-transfer': 'shop', verification: 'verification', 'pause-review': 'followup' };
 const stockFilters = { all: '全部商品', focus: '待处理异常', area: '按区域看', full: '全店体检' } as const;
 
-export default function StoreFactView({ view, facts, ledger, business, execute, onStore, initialScreen, initialTaskTab }: {
+export default function StoreFactView({ view, facts, ledger, business, execute, executeBatch, notice, onStore, initialScreen, initialTaskTab }: {
   view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; business: BusinessState; execute: ExecuteCommand;
+  executeBatch: ExecuteBatch; notice: string;
   onStore: (storeId: StoreId) => void; initialScreen?: DemoScreen; initialTaskTab?: TaskTab;
 }) {
   const [section, setSection] = useState<DemoScreen>(initialScreen ?? modules[view][0].screens[0]);
@@ -65,6 +69,8 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   const [area, setArea] = useState<LocationId | ''>();
   const [openTask, setOpenTask] = useState<{ tab?: TaskTab; id?: string; orderId?: string }>({ tab: initialTaskTab });
   const [search, setSearch] = useState('');
+  const [quickSku, setQuickSku] = useState<SkuId>();
+  const [overlay, setOverlay] = useState<{ kind: 'ask' | 'bag' | 'checkout'; cartId?: string }>();
   const [stockFilter, setStockFilter] = useState<keyof typeof stockFilters>('all');
   const [historyOnly, setHistoryOnly] = useState(false);
   const owner = view === 'mobile';
@@ -84,7 +90,12 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
     if (sessionId) { setSelected(sessionId); navigate('count'); }
   };
   const chooseTask = (task?: Task, tab?: TaskTab, orderId?: string) => { navigate('tasks'); setOpenTask({ tab: tab ?? (task ? taskTabs[task.type] ?? 'activity' : undefined), id: task?.taskId, orderId }); };
-  const openItems = (group: DecisionSection) => { navigate('actions'); setDecisionSection(group); };
+  const openBag = () => setOverlay({ kind: 'bag' });
+  const onCheckout = (cartId: string) => setOverlay({ kind: 'checkout', cartId });
+  const openItems = (group: DecisionSection) => {
+    if (owner && group === 'cart') return openBag();
+    navigate('actions'); setDecisionSection(group);
+  };
   const searchText = search.trim().toLocaleLowerCase();
   const rows = facts.rows.filter(row => `${owner ? '' : row.product.skuId} ${row.product.name} ${row.positions.map(position => position.name).join(' ')}`.toLocaleLowerCase().includes(searchText) &&
     (!owner || stockFilter !== 'area' || !area || row.positions.some(position => position.locationId === area)));
@@ -176,22 +187,22 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   const content = <>
     {secondary}
     <div className="fact-body" key={(operationsTab ? 'operations' : chosen) + ledger.store.storeId}>
-      {chosen === 'today' && <StoreToday ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={onVerify} onItems={openItems}
+      {chosen === 'today' && <StoreToday ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={sku => { setQuickSku(sku); navigate('quickCount'); }} onItems={openItems}
         onTasks={chooseTask} onStock={() => { navigate('ledger'); setStockFilter('focus'); }} onCount={() => { setSelected(null); navigate('count'); }}
         onCampaigns={() => navigate('campaigns')} />}
-      {chosen === 'ask' && owner && <button className="button subtle small" onClick={() => navigate('today')}>返回今日</button>}
-      {chosen === 'ask' && <StoreQuestions ledger={ledger} products={products} now={facts.clock} execute={execute}
-        onDiagnosis={location => { navigate('ledger'); setStockFilter('area'); setArea(location); }} onPurchase={() => navigate('actions')} />}
+      {chosen === 'quickCount' && quickSku && <><button type="button" className="button subtle small" onClick={() => navigate('today')}>返回今日</button>
+        <StoreQuickStock key={quickSku} ledger={ledger} product={products.find(product => product.skuId === quickSku)!} now={facts.clock}
+          executeBatch={executeBatch} notice={notice} onReturn={() => navigate('today')} /></>}
       {chosen === 'ledger' && ledgerPanel}
       {chosen === 'count' && owner && <button className="button subtle small" onClick={() => navigate('ledger')}>返回货盘</button>}
       {chosen === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock}
         historyOnly={historyOnly} onResume={() => setHistoryOnly(false)} />}
       {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
       {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
-        execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined} />}
+        execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
       {chosen === 'tasks' && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} products={products} events={events} now={facts.clock} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
         execute={view === 'mobile' ? execute : undefined} onVerify={view === 'mobile' ? onVerify : undefined}
-        onSuggestions={visible('actions') ? () => navigate('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} />}
+        onSuggestions={visible('actions') ? () => navigate('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onCheckout={owner ? onCheckout : undefined} />}
       {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} onPurchase={() => openItems('cart')} />}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
@@ -213,9 +224,16 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       <div className="fact-system-bar" aria-hidden="true"><span>{formatSimulationTime(facts.clock).slice(-5)}</span><span><Wifi size={14} /><BatteryFull size={17} /></span></div>
       {heading}
       {content}
-      {chosen === 'today' && <div className="today-assistant-dock"><button className="today-ask" onClick={() => navigate('ask')}>
+      {chosen === 'today' && <div className="today-assistant-dock"><button className="today-ask" onClick={() => setOverlay({ kind: 'ask' })}>
         <MessageCircle size={17} aria-hidden="true" />问一问 AI 助手<ChevronRight size={16} aria-hidden="true" /></button></div>}
+      <StoreBag ledger={ledger} onOpen={openBag} />
       {primary}
     </div>
+    {overlay?.kind === 'ask' && <StoreDialog label="问一问 AI 助手" onClose={() => setOverlay(undefined)}>
+      <div className="yue-drawer-body"><StoreQuestions ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice}
+        onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }} onBag={openBag} /></div>
+    </StoreDialog>}
+    {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} execute={execute} notice={notice} cartId={overlay.cartId}
+      onCheckout={onCheckout} onClose={() => setOverlay(undefined)} onOrders={orderId => { setOverlay(undefined); chooseTask(undefined, 'purchase', orderId); }} />}
   </main> : <main className="fact-desktop">{heading}<div className="r6-desktop-grid">{primary}<div className="r6-desktop-content">{content}</div></div></main>;
 }

@@ -7,9 +7,9 @@ import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
 import { storeRecommendationCopy } from './StoreToday';
 
-export default function StoreQuestions({ ledger, products, now, execute, onDiagnosis, onPurchase }: {
-  ledger: StoreLedger; products: Product[]; now: number; execute: ExecuteCommand;
-  onDiagnosis: (locationId: LocationId | '') => void; onPurchase: () => void;
+export default function StoreQuestions({ ledger, products, now, execute, notice, onDiagnosis, onBag }: {
+  ledger: StoreLedger; products: Product[]; now: number; execute: ExecuteCommand; notice: string;
+  onDiagnosis: (locationId: LocationId | '') => void; onBag: () => void;
 }) {
   const [text, setText] = useState('');
   const [skuId, setSkuId] = useState<SkuId>(ledger.assortment[0]?.skuId ?? products[0].skuId);
@@ -19,17 +19,28 @@ export default function StoreQuestions({ ledger, products, now, execute, onDiagn
   const [days, setDays] = useState('1');
   const [answer, setAnswer] = useState<ReturnType<typeof prepareAnswer>>();
   const [done, setDone] = useState(false);
-  const intent = questionIntent(text);
-  const invalidate = () => { setAnswer(undefined); setDone(false); };
+  const [failed, setFailed] = useState(false);
+  const [pauseList, setPauseList] = useState(false);
+  const query = text.replace('今天补什么', questionIntents.replenishment).replace('其他渠道进货登记', questionIntents.external);
+  const intent = questionIntent(query);
+  const invalidate = () => { setAnswer(undefined); setDone(false); setPauseList(false); setFailed(false); };
   const nextAt = arrived ? now : now + Number(days || 'x') * dayMs;
+  const shortcuts = ['今天补什么', '哪些货慢销', '区域检查', '确认已补架', '其他渠道进货登记'];
+  const report = done && answer?.command?.type === 'report-external-purchase' ? ledger.externalPurchases.at(-1) : undefined;
+  const currentCart = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
+  const rec = answer?.recommendation;
+  const inList = currentCart?.linkedRecommendationIds.includes(rec?.recommendationId ?? '');
+  const slow = pauseList ? ledger.recommendations.filter(row => row.type === 'pause' && row.status === 'pending') : [];
   return <section aria-label="经营问答">
-    <div className="fact-overview"><h2>经营问答</h2><p>基于当前演示货盘和业务规则</p></div>
-    <div className="r2-tabs" aria-label="常用问题">{Object.values(questionIntents).map(label => <button className="button secondary small" key={label}
+    <div className="r2-tabs" aria-label="常用问题">{shortcuts.map(label => <button className="button secondary small" key={label}
       onClick={() => { setText(label); invalidate(); }}>{label}</button>)}</div>
     <form onSubmit={event => {
       event.preventDefault();
       setDone(false);
-      setAnswer(prepareAnswer(ledger, products, now, { text, skuId, locationId, packs: Number(packs), arrived, expectedAt: nextAt }));
+      setFailed(false);
+      const isSlow = /慢销|卖得慢/.test(text);
+      setPauseList(isSlow);
+      setAnswer(isSlow ? undefined : prepareAnswer(ledger, products, now, { text: query, skuId, locationId, packs: Number(packs), arrived, expectedAt: nextAt }));
     }}>
       <label className="r2-field">问题<input value={text} placeholder="例如：为什么建议补饮用水？" onChange={event => { setText(event.target.value); invalidate(); }} /></label>
       {intent && intent !== 'diagnosis' && <label className="r2-field">问答商品<select aria-label="问答商品" value={skuId} onChange={event => {
@@ -45,21 +56,40 @@ export default function StoreQuestions({ ledger, products, now, execute, onDiagn
       </>}
       <button type="submit" className="button primary small" disabled={!text.trim()}>查询或预览</button>
     </form>
+    {pauseList && <article className="r4-panel r6-answer" aria-label="问答结果">
+      <strong>{slow.length ? '这些商品可以先暂停补货' : '目前没有需要暂停补货的商品。'}</strong>
+      {slow.map(rec => <div key={rec.recommendationId} data-recommendation-id={rec.recommendationId}><p>{rec.title}。{rec.rationale[0]}</p>
+        <button type="button" className="button secondary small" onClick={() => {
+          const saved = execute({ type: 'decide-recommendation', storeId: ledger.store.storeId, recommendationId: rec.recommendationId,
+            revision: rec.revision, choice: 'accept', commandId: operationsId() });
+          setFailed(!saved); setDone(saved);
+        }}>暂停进货 {rec.payload.pauseDays} 天</button></div>)}
+      {done && <p role="status">已暂停进货，可在任务中心查看复核安排。</p>}
+      {failed && notice && <p role="alert" className="r3-warning">{notice}</p>}
+    </article>}
     {answer && <article className="r4-panel r6-answer" aria-label={answer.command ? '操作预览' : '问答结果'}>
       <strong>{answer.summary}</strong>
-      {answer.recommendation && <>
-        {answer.recommendation.purchase && <p>{answer.recommendation.purchase.recommendedPacks} 箱 · {money(answer.recommendation.purchase.amountCents)}</p>}
-        <p data-recommendation-id={answer.recommendation.recommendationId}>{storeRecommendationCopy(answer.recommendation,
-          products.find(product => product.skuId === answer.recommendation!.skuId)!)}</p>
+      {rec && <>
+        {rec.purchase && <p>{rec.purchase.recommendedPacks} 箱 · {money(rec.purchase.amountCents)}</p>}
+        <p data-recommendation-id={rec.recommendationId}>{storeRecommendationCopy(rec, products.find(product => product.skuId === rec.skuId)!)}</p>
+        {rec.purchase && rec.purchase.recommendedPacks > 0 && rec.confidence === 'verified' && <button type="button" className="button secondary small" onClick={() => {
+          if (inList) onBag();
+          else if (execute({ type: 'add-to-cart', storeId: ledger.store.storeId, recommendationId: rec.recommendationId, revision: rec.revision, commandId: operationsId() })) onBag();
+          else setFailed(true);
+        }}>{inList ? '查看进货清单' : '加入进货清单'}</button>}
       </>}
       {answer.issues?.map(issue => <p key={issue.issueId} data-issue-id={issue.issueId}>{issue.title}</p>)}
       {answer.area !== undefined && <button className="button secondary small" onClick={() => onDiagnosis(answer.area!)}>前往区域诊断</button>}
-      {answer.command?.type === 'report-external-purchase' && <p>预计时间 {formatSimulationTime(answer.command.expectedAt)}</p>}
+      {answer.command?.type === 'report-external-purchase' && <p>{answer.command.arrived ? '已到货' : `预计时间 ${formatSimulationTime(answer.command.expectedAt)}`} · 其他渠道</p>}
       {answer.command && !done && <button className="button primary small" onClick={() => {
-        if (execute({ ...answer.command!, commandId: operationsId() })) setDone(true);
+        const saved = execute({ ...answer.command!, commandId: operationsId() });
+        setDone(saved); setFailed(!saved);
       }}>确认执行</button>}
-      {done && <p role="status">已记录。</p>}
-      {done && answer.command?.type === 'report-external-purchase' && <button className="button secondary small" onClick={onPurchase}>前往外采确认</button>}
+      {done && <p role="status">{report?.status === 'pending' ? '已保存登记，请核对后确认报备。' : '已记录。'}</p>}
+      {report?.status === 'pending' && <button className="button primary small" onClick={() => {
+        setFailed(!execute({ type: 'confirm-external-purchase', storeId: ledger.store.storeId, reportId: report.reportId, commandId: operationsId() }));
+      }}>确认报备</button>}
+      {failed && notice && <p role="alert" className="r3-warning">{notice}</p>}
     </article>}
   </section>;
 }

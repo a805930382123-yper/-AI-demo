@@ -78,8 +78,12 @@ function parseFulfillmentCommand(input: Record<string, unknown>, business: Busin
   const base = { storeId, commandId };
   if (type === 'schedule-s05') return { ...base, type };
   if ((type === 'start-task' || type === 'complete-task' || type === 'record-task-feedback') && typeof input.taskId === 'string') {
-    if (type !== 'record-task-feedback') return { ...base, type, taskId: input.taskId };
-    if (typeof input.note === 'string') return { ...base, type, taskId: input.taskId, note: input.note };
+    const task = { ...base, taskId: input.taskId };
+    if (type === 'start-task') return { ...task, type };
+    if (type === 'complete-task' && (input.units === undefined || typeof input.units === 'number')) {
+      return input.units === undefined ? { ...task, type } : { ...task, type, units: input.units };
+    }
+    if (type === 'record-task-feedback' && typeof input.note === 'string') return { ...task, type, note: input.note };
   }
   if (type === 'record-sale' && typeof input.saleId === 'string' && typeof input.units === 'number') {
     const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;

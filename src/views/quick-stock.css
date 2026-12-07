@@ -1,0 +1,14 @@
+.quick-stock .stock-brief strong { display: block; margin-top: 5px; }
+.quick-locations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.quick-location, .quick-scope { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-card); }
+.quick-location legend, .quick-scope legend { padding: 0 3px; font-size: 12px; font-weight: 700; }
+.quick-location .button { font-size: 11px; padding-inline: 5px; white-space: nowrap; }
+.quick-scope { margin-block: 10px; }
+.quick-preview { padding: 9px; margin-block: 8px; border: 1px solid var(--brand-border); border-radius: 7px; color: var(--brand-red-deep); background: var(--brand-tint); font-size: 13px; }
+.quick-result { display: grid; gap: 9px; margin-top: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-card); }
+.quick-result h2 { font-size: 18px; font-weight: 750; }
+.quick-result > svg { color: #15803D; }
+.quick-result p { font-size: 13px; }
+.quick-stepper { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.quick-stepper .quantity { display: flex; align-items: center; gap: 2px; }
+.quick-stepper .quantity button, .quick-stepper .quantity input { width: 31px; min-height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px; text-align: center; }

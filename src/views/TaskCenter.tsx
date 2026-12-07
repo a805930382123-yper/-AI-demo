@@ -19,10 +19,10 @@ const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
 
 export default function TaskCenter({ ledger, products, events, now, execute, onVerify, onSuggestions, limited = false, canSeePurchase = true,
-  initialTab, taskId, orderId }: {
+  initialTab, taskId, orderId, onCheckout }: {
   ledger: StoreLedger; products: Product[]; events: BusinessEvent[]; now: number;
   execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; onSuggestions?: () => void; limited?: boolean; canSeePurchase?: boolean;
-  initialTab?: TaskTab; taskId?: string; orderId?: string;
+  initialTab?: TaskTab; taskId?: string; orderId?: string; onCheckout?: (cartId: string) => void;
 }) {
   const [tab, setTab] = useState<TaskTab>(initialTab ?? (limited ? 'purchase' : 'suggestions'));
   const { tasks, store } = ledger;
@@ -50,7 +50,7 @@ export default function TaskCenter({ ledger, products, events, now, execute, onV
     {tab === 'purchase' && canSeePurchase && <>
       {ledger.orders.length === 0 && <p className="fact-empty">暂无已确认订单。</p>}
       {[...ledger.orders].reverse().map(order => <OrderCard order={order} ledger={ledger} products={products} key={order.orderId} now={now} execute={execute} focused={order.orderId === orderId} />)}
-      <StoreDisclosure className="r4-panel" title="确认或查看进货清单"><CartPanel ledger={ledger} products={products} execute={execute} /></StoreDisclosure>
+      <StoreDisclosure className="r4-panel" title="确认或查看进货清单"><CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} /></StoreDisclosure>
     </>}
     {tab === 'shop' && execute && <SaleForm ledger={ledger} products={products} execute={execute} />}
     {tab !== 'suggestions' && subset.length === 0 && <p className="fact-empty">当前栏目没有{tab === 'history' ? '已结束' : '待处理'}任务。</p>}
@@ -167,7 +167,7 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused }: {
     title={<><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span className="store-tag">{taskLabels[task.status]}</span></>}>
     {!execute && <small>任务编号 {taskId}</small>}
     <p>计划时间 {formatSimulationTime(task.dueAt)}</p>
-    {task.type === 'shelf-transfer' && <p>从{ledger.locations.find(row => row.locationId === task.payload.fromLocationId)?.name}移至{ledger.locations.find(row => row.locationId === task.payload.toLocationId)?.name} · {task.payload.units} {product?.retailUnit}</p>}
+    {task.type === 'shelf-transfer' && <p>从{ledger.locations.find(row => row.locationId === task.payload.fromLocationId)?.name}移至{ledger.locations.find(row => row.locationId === task.payload.toLocationId)?.name} · {task.status === 'completed' ? '原计划 ' : ''}{task.payload.units} {product?.retailUnit}</p>}
     {task.type === 'purchase' && <p>随关联订单更新状态。</p>}
     {task.type === 'verification' && product && onVerify && !isDone(task) && <button className="button primary small" onClick={() => onVerify(product.skuId)}>继续核验</button>}
     {execute && task.type === 'trial' && task.status === 'waiting' &&

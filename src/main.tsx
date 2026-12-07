@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronDown, Clock3, SlidersHorizontal } from 'lucide-react';
 import type { Command } from './domain/events';
@@ -7,10 +7,11 @@ import { checkpoints, createCheckpoint, type CheckpointId } from './fixtures/che
 import { baselineTime, dayMs } from './fixtures/demo';
 import { remainingUnits } from './domain/fulfillment';
 import { formatSimulationTime, selectStoreFacts } from './selectors/storeFacts';
-import { dispatchCommand } from './services/businessService';
+import { dispatchCommands } from './services/businessService';
 import { loadDemoSession, previousDemoStorageKey, saveDemoSession, serializeDemoSession, type DemoSession } from './services/persistence';
 import StoreFactView, { type DemoScreen } from './views/StoreFactView';
 import { YueBrandMark } from './views/StoreDisclosure';
+import type { ExecuteBatch } from './views/StoreQuickStock';
 import type { TaskTab } from './views/TaskCenter';
 import './style.css';
 
@@ -20,6 +21,7 @@ const openingScreens: Partial<Record<CheckpointId, DemoScreen>> = { 'platform-tr
 
 function App() {
   const [session, setSession] = useState(() => loadDemoSession(window.localStorage));
+  const currentSession = useRef(session);
   const [mode, setMode] = useState<View>('mobile');
   const [viewRevision, setViewRevision] = useState(0);
   const [notice, setNotice] = useState('');
@@ -31,7 +33,7 @@ function App() {
   const [canRestore, setCanRestore] = useState(() => {
     try { return window.localStorage.getItem(previousDemoStorageKey) !== null; } catch { return false; }
   });
-  const { business, storeId, commands } = session;
+  const { business, storeId } = session;
   const facts = selectStoreFacts(business, storeId, mode);
   const simulationTime = formatSimulationTime(business.clock.now);
   const ledger = business.stores.find(row => row.store.storeId === storeId)!;
@@ -42,6 +44,7 @@ function App() {
   const activeCheckpoint = Object.keys(checkpoints).find(id => id === session.checkpointId) as CheckpointId | undefined;
 
   const commit = (next: DemoSession, message = '') => {
+    currentSession.current = next;
     setSession(next);
     try {
       saveDemoSession(window.localStorage, next);
@@ -51,18 +54,20 @@ function App() {
     }
   };
 
-  const execute = (command: Command) => {
-    const next = dispatchCommand(business, command);
+  const executeBatch: ExecuteBatch = steps => {
+    const current = currentSession.current;
+    const next = dispatchCommands(current.business, steps);
     if (next.status === 'applied') {
-      const message = command.type === 'confirm-inventory' ? '盘点结果已保存，货盘已更新。' :
-        command.type === 'schedule-s05' ? '模拟履约已安排，可逐个推进事件。' :
+      const message = next.commands.some(command => command.type === 'confirm-inventory') ? '盘点结果已保存，货盘已更新。' :
+        next.commands.some(command => command.type === 'schedule-s05') ? '模拟履约已安排，可逐个推进事件。' :
           next.events.find(event => event.type === 'scheduled-event-skipped') ? '部分模拟事件条件未满足。可在执行历史核对原因。' : '';
-      commit({ ...session, business: next.state, commands: [...commands, command] }, message);
+      commit({ ...current, business: next.state, commands: [...current.commands, ...next.commands] }, message);
       return true;
     }
     if (next.status === 'rejected') setNotice(next.reason ?? '此次操作未保存。');
     return false;
   };
+  const execute = (command: Command) => executeBatch([command]);
 
   const focus = (view: View, screen?: DemoScreen, taskTab?: TaskTab) => {
     setToolsOpen(false);
@@ -154,7 +159,7 @@ function App() {
       </div>}
       {notice && <p role="status" className="sim-status">{notice}</p>}
     </header>
-    <StoreFactView key={mode + viewRevision} view={mode} facts={facts} ledger={ledger} business={business} execute={execute} initialScreen={startScreen} initialTaskTab={startTaskTab}
+    <StoreFactView key={mode + viewRevision} view={mode} facts={facts} ledger={ledger} business={business} execute={execute} executeBatch={executeBatch} notice={notice} initialScreen={startScreen} initialTaskTab={startTaskTab}
       onStore={id => commit({ ...session, storeId: id })} />
   </>;
 }

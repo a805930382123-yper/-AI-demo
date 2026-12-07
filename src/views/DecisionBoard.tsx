@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Command } from '../domain/events';
 import { dayMs } from '../domain/dates';
-import type { Product, PurchaseCalculation, Recommendation, RecommendationKind, SkuId, StoreLedger, Weather } from '../domain/types';
+import type { Product, PurchaseCalculation, PurchaseCart, Recommendation, RecommendationKind, SkuId, StoreLedger, Weather } from '../domain/types';
 import { Quantity } from '../Quantity';
 import { formatSimulationTime } from '../selectors/storeFacts';
 import type { ExecuteCommand } from './InventoryWorkbench';
@@ -21,6 +21,7 @@ const confidence: Record<Recommendation['confidence'], string> = { verified: '�
 const weatherLabels: Record<Weather, string> = { normal: '常态', hot: '炎热', rain: '降雨' };
 const cartState = { editing: '草稿编辑中', review: '待重新核对', confirmed: '已确认草稿', 'handed-off': '已提交模拟订单', cancelled: '已取消', expired: '已过期' };
 const recState = { pending: '待确认', accepted: '已采纳', 'task-created': '已转任务', declined: '已拒绝', deferred: '已暂缓', expired: '已失效', superseded: '已被新版替代' };
+export const cartNeedsAction = (cart: PurchaseCart) => ['editing', 'review', 'confirmed'].includes(cart.status);
 
 function Quote({ line, product, timeline = false }: { line: PurchaseCalculation; product: Product; timeline?: boolean }) {
   return <>
@@ -83,7 +84,7 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
             <button className="button primary small" disabled={checkoutIds.has(rec.recommendationId)} onClick={() => execute({
               type: 'add-to-cart', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision,
               commandId: newCommandId(),
-            })}>{checkoutIds.has(rec.recommendationId) ? '已加入进货清单' : '加入进货清单'}</button> :
+            })}>{checkoutIds.has(rec.recommendationId) ? '已加入进货清单' : rec.type === 'holiday' ? '加入备货清单' : rec.type === 'trial' ? '加入试卖清单' : '加入进货清单'}</button> :
             rec.type !== 'verify' && <button className="button primary small" onClick={() => decide('accept')}>{rec.type === 'pause' ? '确认暂停 14 天' : '采纳建议'}</button>}
           <button className="button subtle small" onClick={() => setChoosing(!choosing)}>暂缓或拒绝</button>
         </div>
@@ -99,9 +100,10 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify }: {
     <details className="fact-row r3-card" data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type}><summary>{title}</summary>{content}</details>;
 }
 
-export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialSection = 'replenish' }: {
+export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialSection = 'replenish', onCheckout, onBag }: {
   ledger: StoreLedger; products: Product[]; now: number;
   execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; initialSection?: DecisionSection;
+  onCheckout?: (cartId: string) => void; onBag?: () => void;
 }) {
   const [section, setSection] = useState<DecisionSection>(initialSection);
   const owner = execute !== undefined;
@@ -110,6 +112,8 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
   const orderRank = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
   const recommendations = (section === 'cart' ? [] : ledger.recommendations.filter(row => row.status === 'pending' && !row.payload.planId && groups[section].includes(row.type)))
     .sort((a, b) => orderRank[a.priority] - orderRank[b.priority]);
+  const shopping = section === 'replenish' && execute ? recommendations.filter(rec => rec.type === 'replenish' && rec.confidence !== 'pending' &&
+    (rec.purchase?.recommendedPacks ?? 0) > 0) : [];
   return <section aria-label="经营动作">
     <div className="fact-overview"><h2>{owner ? '经营动作' : '决策与采购'}</h2></div>
     <div className="r2-tabs">
@@ -119,10 +123,14 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
     <div className="fact-overview"><h3>{labels[section]}</h3></div>
     {section === 'holiday' && <ForecastSettings key={ledger.weather + ':' + ledger.store.constraints.purchaseBudgetCents} ledger={ledger} execute={execute} />}
     {section !== 'cart' && !recommendations.length && <p className="fact-empty">当前没有待确认建议。</p>}
-    {recommendations.map(rec => <RecommendationCard rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
+    {execute && shopping.map(rec => <DailyStockCard key={rec.skuId} rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
+      cart={currentCart} execute={execute} />)}
+    {recommendations.filter(rec => !shopping.includes(rec)).map(rec => <RecommendationCard rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
       key={rec.recommendationId} checkoutIds={cartRecommendationIds} execute={execute} onVerify={onVerify} />)}
+    {shopping.length > 0 && currentCart && <div className="daily-checkout"><strong>本次进货 {currency(currentCart.quotedPriceCents)}</strong>
+      <button type="button" className="button primary small" onClick={onBag}>核对进货清单</button></div>}
     {section === 'replenish' && owner && <PurchaseFeedback ledger={ledger} products={products} now={now} execute={execute} />}
-    {section === 'cart' && <CartPanel ledger={ledger} products={products} execute={execute} />}
+    {section === 'cart' && <CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} />}
     {!owner && ledger.recommendations.some(row => row.status !== 'pending') && <details className="r3-history">
       <summary>建议决策与版本记录</summary>
       {[...ledger.recommendations].reverse().filter(row => row.status !== 'pending').map(rec => <div className="r3-record" key={rec.recommendationId}>
@@ -133,6 +141,35 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
       </div>)}
     </details>}
   </section>;
+}
+
+function DailyStockCard({ rec, product, cart, execute }: { rec: Recommendation; product: Product; cart?: PurchaseCart; execute: ExecuteCommand }) {
+  const quote = rec.purchase!;
+  const line = cart?.linkedRecommendationIds.includes(rec.recommendationId) ? cart.lines.find(row => row.skuId === rec.skuId) : undefined;
+  const selected = Boolean(line && line.orderPacks > 0);
+  const edit = (packs: number) => {
+    if (!cart || cart.status !== 'editing' || packs === line?.orderPacks) return;
+    execute({ type: 'edit-cart', storeId: rec.storeId, cartId: cart.cartId, version: cart.version, skuId: rec.skuId, packs, commandId: newCommandId() });
+  };
+  const toggle = () => {
+    if (line) edit(selected ? 0 : quote.recommendedPacks);
+    else execute({ type: 'add-to-cart', storeId: rec.storeId, recommendationId: rec.recommendationId,
+      revision: rec.revision, commandId: newCommandId() });
+  };
+  return <article className="r3-cart daily-stock-card" data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type}>
+    <label className="r2-check"><input type="checkbox" aria-label={`选购${product.name}`} checked={selected} disabled={Boolean(line && cart?.status !== 'editing')} onChange={toggle} />
+      <strong>{product.name}</strong></label>
+    <div className="daily-stock-tags"><span className="store-tag">{product.packSize} {product.retailUnit}/箱</span><span className="store-tag">{product.minOrderPacks ?? 1} 箱起订</span></div>
+    <dl className="daily-stock-stats"><div><dt>店里还有</dt><dd>{quote.saleableUnits} {product.retailUnit}</dd></div>
+      <div><dt>日均销量</dt><dd>{rec.payload.dailyUnits} {product.retailUnit}</dd></div>
+      <div><dt>建议进货</dt><dd>{quote.recommendedPacks} 箱</dd></div></dl>
+    <div className="daily-stock-actions">
+      {line && cart?.status === 'editing' ? <Quantity item={{ name: product.name, unit: '箱' }} qty={line.orderPacks} minimum={0} maximum={9999} update={edit} /> :
+        <button type="button" className="button secondary small" onClick={toggle} disabled={Boolean(line)}>加入进货清单</button>}
+      <strong>{currency(line?.amountCents ?? quote.amountCents)}</strong>
+    </div>
+    {(line?.blockers ?? quote.blockers).map(reason => <p className="r3-warning" key={reason}>{reason}</p>)}
+  </article>;
 }
 
 function ForecastSettings({ ledger, execute }: { ledger: StoreLedger; execute?: ExecuteCommand }) {
@@ -154,16 +191,19 @@ function ForecastSettings({ ledger, execute }: { ledger: StoreLedger; execute?: 
   </div> : <p className="fact-empty">模拟天气 {weatherLabels[ledger.weather]} · 采购周期预算 {budgetCents === null ? '待确认' : currency(budgetCents)}</p>;
 }
 
-export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand }) {
+export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = false, onFailure }: {
+  ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand; onCheckout?: (cartId: string) => void; activeOnly?: boolean; onFailure?: () => void;
+}) {
+  const carts = activeOnly ? ledger.carts.filter(cartNeedsAction) : ledger.carts;
   return <section aria-label="采购清单">
-    {!ledger.carts.length && <p className="fact-empty">暂无采购草稿。从经营建议加入商品后可核对数量和金额。</p>}
-    {[...ledger.carts].reverse().map(cart => {
-      const submit = (type: 'confirm-cart' | 'confirm-demo-order' | 'cancel-cart') => execute?.({
+    {!carts.length && <p className="fact-empty">暂无待下单的商品。从经营建议加入商品后可核对数量和金额。</p>}
+    {[...carts].reverse().map(cart => {
+      const submit = (type: 'confirm-cart' | 'cancel-cart') => execute?.({
         type, storeId: ledger.store.storeId, cartId: cart.cartId, version: cart.version,
         commandId: newCommandId(),
       });
-      return <article key={cart.cartId} className="r3-cart" data-cart-status={cart.status}>
-        <h4>{cartState[cart.status]} · {currency(cart.quotedPriceCents)}</h4>
+      return <article key={cart.cartId} className="r3-cart" data-cart-status={cart.status} data-cart-id={cart.cartId}>
+        <h4>{cart.status === 'confirmed' ? '待去悦合集下单' : cartState[cart.status]} · {currency(cart.quotedPriceCents)}</h4>
         {cart.status === 'confirmed' && cart.confirmedDataVersion !== ledger.ledgerVersion &&
           <p className="r3-warning">货盘或经营约束已更新。原草稿数量保留，请核对后继续。</p>}
         {cart.blockers.map(reason => <p key={reason} className="r3-warning">{reason}</p>)}
@@ -173,23 +213,24 @@ export function CartPanel({ ledger, products, execute }: { ledger: StoreLedger; 
             cartId: cart.cartId, version: cart.version, skuId: product.skuId, packs, allowPause,
             commandId: newCommandId() });
           return <div key={line.skuId} className="r3-record" data-cart-sku={line.skuId}>
-            <strong>{product.name} · {line.orderPacks} 箱</strong><p>规则建议 {line.recommendedPacks} 箱</p>
+            <strong>{product.name} · {line.orderPacks} 箱</strong><p>建议 {line.recommendedPacks} 箱 · {currency(line.amountCents)}</p>
             {line.planId && <p data-plan-id={line.planId}>彩华商业推广{!execute && ` · ${line.planId} · v${line.planRevision}`}</p>}
             {execute && cart.status === 'editing' && <Quantity item={{ name: product.name, unit: '箱' }} qty={line.orderPacks} minimum={0} maximum={9999} update={packs => {
               if (packs !== line.orderPacks) edit(packs);
             }} />}
+            {execute && cart.status === 'editing' && line.orderPacks > 0 && <button type="button" className="button subtle small" onClick={() => edit(0)}>移出商品</button>}
             {execute && cart.status === 'editing' && ledger.purchasePauses.some(pause => pause.skuId === line.skuId) &&
               <label className="r2-check"><input type="checkbox" checked={cart.pauseExceptions.includes(line.skuId)} onChange={event => edit(line.orderPacks, event.target.checked)} />本次采购确认暂停例外</label>}
             <Quote line={line} product={product} />
           </div>;
         })}
         {execute && <div className="r2-tabs">
-          {cart.status === 'editing' && <button className="button primary small" disabled={!!cart.blockers.length || !cart.quotedPriceCents}
-            onClick={() => submit('confirm-cart')}>确认采购草稿</button>}
-          {cart.status === 'confirmed' && <button className="button primary small" onClick={() => submit('confirm-demo-order')}>确认模拟下单</button>}
-          {['editing', 'review', 'confirmed'].includes(cart.status) && <button className="button subtle small" onClick={() => submit('cancel-cart')}>取消该草稿</button>}
+          {cart.status === 'editing' && onCheckout && <button className="button primary small" disabled={!!cart.blockers.length || !cart.quotedPriceCents}
+            onClick={() => { if (submit('confirm-cart')) onCheckout(cart.cartId); else onFailure?.(); }}>确认清单，去悦合集下单</button>}
+          {cart.status === 'confirmed' && onCheckout && <button className="button primary small" onClick={() => onCheckout(cart.cartId)}>去悦合集下单</button>}
+          {cartNeedsAction(cart) && <button className="button subtle small" onClick={() => { if (!submit('cancel-cart')) onFailure?.(); }}>取消这份清单</button>}
         </div>}
-        {cart.status === 'editing' && <p>确认草稿会预留采购需求。确认模拟下单后才计入在途。</p>}
+        {cartNeedsAction(cart) && <p>这份清单将在悦合集提交后计入在途。</p>}
         {cart.status === 'handed-off' && ledger.orders.filter(row => row.cartId === cart.cartId).map(order =>
           <p key={order.orderId} data-order-id={order.orderId}>{execute ? '已下单' : `订单 ${order.orderId}`} · 计划 {formatSimulationTime(order.expectedAt)} 到货</p>)}
       </article>;

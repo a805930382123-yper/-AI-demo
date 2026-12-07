@@ -23,7 +23,7 @@ export type FulfillmentCommand = { storeId: StoreId } & (
   | { type: 'schedule-redelivery'; orderId: string; expectedAt: number }
   | { type: 'cancel-order-lines'; orderId: string; lines: { skuId: SkuId; units: number }[] }
   | { type: 'start-task'; taskId: string }
-  | { type: 'complete-task'; taskId: string }
+  | { type: 'complete-task'; taskId: string; units?: number }
   | { type: 'record-task-feedback'; taskId: string; note: string }
   | { type: 'record-sale'; saleId: string; skuId: SkuId; units: number }
 );
