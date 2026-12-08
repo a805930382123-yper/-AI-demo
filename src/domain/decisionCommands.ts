@@ -2,7 +2,7 @@ import type { BusinessState } from './businessState';
 import type { DecisionCommand } from './events';
 import { applyReceivedExternalStock, trialTasks } from './fulfillment.ts';
 import { dayMs, simulationDay } from './dates.ts';
-import { coordinatePurchase, remainingPurchaseBudget } from './purchasePlanning.ts';
+import { coordinatePurchase, purchaseSource, remainingPurchaseBudget, roundPurchaseBudget } from './purchasePlanning.ts';
 import { refreshRecommendations } from './recommendations.ts';
 import type { Order, PurchaseCart, Recommendation, SkuId, StoreLedger, Task } from './types';
 
@@ -20,13 +20,25 @@ function quoteCart(cart: PurchaseCart, ledger: StoreLedger, state: BusinessState
     const selected = choices.filter(row => row.skuId === skuId && row.purchase);
     const product = state.products.find(row => row.skuId === skuId)!;
     const trial = selected.find(row => row.type === 'trial');
+    const daily = selected.find(row => row.type === 'replenish');
+    const holiday = selected.find(row => row.type === 'holiday');
+    const sourcePacks: NonNullable<PurchaseCart['lines'][number]['sourcePacks']> = {};
+    const legacyPacks = cart.overrides[skuId];
+    if (trial) sourcePacks.trial = legacyPacks ?? cart.sourceOverrides?.trial?.[skuId] ?? trial.purchase!.recommendedPacks;
+    if (daily) {
+      const suggested = cart.sourceOverrides?.daily?.[skuId] ?? daily.purchase!.recommendedPacks;
+      sourcePacks.daily = legacyPacks === undefined ? suggested : holiday ? Math.min(suggested, legacyPacks) : legacyPacks;
+    }
+    if (holiday) sourcePacks.holiday = legacyPacks === undefined
+      ? cart.sourceOverrides?.holiday?.[skuId] ?? Math.max(0, holiday.purchase!.recommendedPacks - (sourcePacks.daily ?? 0))
+      : legacyPacks - (sourcePacks.daily ?? 0);
     const quote = coordinatePurchase(ledger, product, selected.flatMap(row => row.purchase!.demand), state.clock.now, {
-      packs: cart.overrides[skuId], allowPause: cart.pauseExceptions.includes(skuId),
+      packs: Object.values(sourcePacks).reduce((sum, packs) => sum + packs, 0), allowPause: cart.pauseExceptions.includes(skuId),
       maxPacks: typeof trial?.payload.maxPacks === 'number' ? trial.payload.maxPacks : undefined,
       packCostCents: trial?.purchase?.packPriceCents, leadDays: trial ? 1 : undefined,
     });
-    return typeof trial?.payload.planId === 'string' ? { ...quote, planId: trial.payload.planId,
-      planRevision: Number(trial.payload.planRevision), trialDays: Number(trial.payload.trialDays) } : quote;
+    return typeof trial?.payload.planId === 'string' ? { ...quote, sourcePacks, planId: trial.payload.planId,
+      planRevision: Number(trial.payload.planRevision), trialDays: Number(trial.payload.trialDays) } : { ...quote, sourcePacks };
   });
   const blockers = [...new Set(lines.flatMap(row => row.blockers))];
   const budget = remainingPurchaseBudget(ledger, simulationDay(state.clock.now));
@@ -47,7 +59,8 @@ function quoteCart(cart: PurchaseCart, ledger: StoreLedger, state: BusinessState
 
 export function refreshDecisionState(ledger: StoreLedger, state: BusinessState): StoreLedger {
   const current = refreshRecommendations(ledger, state);
-  return { ...current, carts: current.carts.map(cart => {
+  const arrangements = current.arrangements?.filter(entry => current.recommendations.some(rec => rec.recommendationId === entry.recommendationId && rec.status === 'pending'));
+  return { ...current, ...(arrangements && { arrangements }), carts: current.carts.map(cart => {
     if (cart.status !== 'editing' && cart.status !== 'review') return cart;
     const next = quoteCart(cart, current, state);
     const status = next.blockers.includes('部分建议已变化，请重新选择') ? 'review' : cart.status;
@@ -55,10 +68,35 @@ export function refreshDecisionState(ledger: StoreLedger, state: BusinessState):
   }) };
 }
 
+function acceptArrangement(ledger: StoreLedger, rec: Recommendation, now: number, taskId: string): StoreLedger {
+  const pause = rec.type === 'pause';
+  const until = now + (pause ? Number(rec.payload.pauseDays) : 1) * dayMs;
+  const task: Task = {
+    taskId, storeId: ledger.store.storeId,
+    type: pause ? 'pause-review' : rec.type === 'shelf' ? 'shelf-transfer' : rec.type === 'verify' ? 'verification' : rec.type,
+    dueAt: until, ownerRole: 'owner', status: 'pending', linkedRecommendationIds: [rec.recommendationId], linkedIssueIds: rec.linkedIssueIds,
+    evidenceRefs: rec.evidenceRefs, payload: { ...rec.payload, skuId: rec.skuId }, dependencies: [], createdAt: now, resultRefs: [],
+  };
+  return { ...ledger, tasks: [...ledger.tasks, task],
+    purchasePauses: pause ? [...ledger.purchasePauses, { skuId: rec.skuId, until, recommendationId: rec.recommendationId }] : ledger.purchasePauses,
+    recommendations: ledger.recommendations.map(row => row === rec ? { ...row, status: 'task-created', decision: { at: now } } : row),
+  };
+}
+
+function savedSourcePacks(cart: PurchaseCart): NonNullable<PurchaseCart['sourceOverrides']> {
+  const sources: NonNullable<PurchaseCart['sourceOverrides']> = { ...cart.sourceOverrides };
+  for (const source of ['daily', 'holiday', 'trial'] as const) {
+    const existing = cart.lines.filter(line => line.sourcePacks?.[source] !== undefined);
+    if (existing.length) sources[source] = Object.fromEntries(existing.map(line => [line.skuId, line.sourcePacks![source]]));
+  }
+  return sources;
+}
+
 export function changeDecision(ledger: StoreLedger, state: BusinessState, command: DecisionCommand, eventId: string): DecisionResult {
   const now = state.clock.now;
   const storeId = ledger.store.storeId;
   const result = (next: StoreLedger, newEntityIds: string[] = []): DecisionResult => ({ ledger: next, newEntityIds });
+  const validPacks = (packs: number) => Number.isSafeInteger(packs) && packs >= 0 && packs <= 9999;
   if (command.type === 'set-forecast-settings') {
     const { purchaseBudgetCents, coverageDays, trialBudgetCents } = command;
     if (purchaseBudgetCents !== null && (!Number.isSafeInteger(purchaseBudgetCents) || purchaseBudgetCents < 0)) return { reason: '采购预算需为非负金额。' };
@@ -68,6 +106,58 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
       store: { ...ledger.store, constraints: { ...ledger.store.constraints, purchaseBudgetCents,
         ...(coverageDays === undefined ? {} : { coverageDays }), ...(trialBudgetCents === undefined ? {} : { trialBudgetCents }) } },
       ledgerVersion: ledger.ledgerVersion + 1 });
+  }
+
+  if (command.type === 'set-round-budget') {
+    const { budgetCents } = command;
+    if (budgetCents !== null && (!Number.isSafeInteger(budgetCents) || budgetCents < 0)) return { reason: '采购预算需为非负金额。' };
+    return result({ ...ledger, roundBudget: budgetCents === null ? undefined : { day: simulationDay(now), budgetCents } });
+  }
+
+  if (command.type === 'save-purchase-list') {
+    const { source, selections } = command;
+    const current = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
+    const chosen: NonNullable<PurchaseCart['sourceOverrides']>[typeof source] = {};
+    for (const selection of selections) {
+      const rec = ledger.recommendations.find(row => row.recommendationId === selection.recommendationId && row.status === 'pending' &&
+        row.revision === selection.revision && row.validUntil > now);
+      if (!rec || purchaseSource(rec) !== source || !rec.purchase || rec.confidence === 'pending' || rec.payload.planId ||
+        chosen[rec.skuId] !== undefined || !validPacks(selection.packs)) return { reason: '建议或采购数量已变化，请重新核对清单。' };
+      chosen[rec.skuId] = selection.packs;
+    }
+    if (!current && !selections.length) return result(ledger);
+    const linkedRecommendationIds = (current?.linkedRecommendationIds ?? []).filter(id => {
+      const rec = ledger.recommendations.find(row => row.recommendationId === id);
+      return rec && (purchaseSource(rec) !== source || rec.payload.planId);
+    });
+    const sourceOverrides = current ? savedSourcePacks(current) : {};
+    const retainedSkuIds = ledger.recommendations.filter(rec => linkedRecommendationIds.includes(rec.recommendationId) && purchaseSource(rec) === source)
+      .map(rec => rec.skuId);
+    const retained = Object.fromEntries(retainedSkuIds.map(skuId => [skuId, sourceOverrides[source]?.[skuId]]));
+    sourceOverrides[source] = { ...retained, ...chosen };
+    const cart = quoteCart({
+      cartId: 'cart-' + eventId, storeId, demandWindows: [], lines: [], pauseExceptions: [], blockers: [], quotedPriceCents: 0,
+      ...current, status: 'editing', version: (current?.version ?? 0) + 1, overrides: {}, sourceOverrides,
+      linkedRecommendationIds: [...linkedRecommendationIds, ...selections.map(row => row.recommendationId)],
+    }, ledger, state);
+    return result({ ...ledger, carts: current ? ledger.carts.map(row => row === current ? cart : row) : [...ledger.carts, cart] }, [cart.cartId]);
+  }
+
+  if (command.type === 'queue-arrangement' || command.type === 'confirm-arrangements') {
+    const arrangements = ledger.arrangements ?? [];
+    if (command.type === 'queue-arrangement') {
+      const rec = ledger.recommendations.find(row => row.recommendationId === command.recommendationId && row.status === 'pending' &&
+        row.revision === command.revision && row.validUntil > now);
+      if (!rec || !['pause', 'expiry', 'quarantine', 'verify', 'shelf'].includes(rec.type)) return { reason: '店内建议已变化，请重新核对。' };
+      if (arrangements.some(row => row.recommendationId === command.recommendationId)) return { reason: '该建议已在经营清单中。' };
+      return result({ ...ledger, arrangements: [...arrangements, { recommendationId: command.recommendationId, revision: command.revision }] });
+    }
+    const selected = ledger.recommendations.filter(rec => rec.status === 'pending' && rec.validUntil > now &&
+      arrangements.some(row => row.recommendationId === rec.recommendationId && row.revision === rec.revision));
+    if (!selected.length) return { reason: '暂无待确认的店内安排。' };
+    const taskIds = selected.map((_, index) => `task-${eventId}-${index + 1}`);
+    const next = selected.reduce((current, rec, index) => acceptArrangement(current, rec, now, taskIds[index]), ledger);
+    return result({ ...next, arrangements: [] }, taskIds);
   }
 
   if (command.type === 'set-sales-estimate') {
@@ -141,30 +231,28 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
     }
 
     if (rec.purchase || rec.type === 'verify') return { reason: '请从建议进入采购草稿或定向核验。' };
-    const pause = rec.type === 'pause';
-    const until = now + (pause ? Number(rec.payload.pauseDays) : 1) * dayMs;
-    const task: Task = {
-      taskId: 'task-' + eventId, storeId, type: pause ? 'pause-review' : rec.type === 'shelf' ? 'shelf-transfer' : rec.type,
-      dueAt: until, ownerRole: 'owner', status: 'pending', linkedRecommendationIds: [rec.recommendationId], linkedIssueIds: rec.linkedIssueIds,
-      evidenceRefs: rec.evidenceRefs, payload: { ...rec.payload, skuId: rec.skuId }, dependencies: [], createdAt: now, resultRefs: [],
-    };
-    return result({
-      ...ledger, tasks: [...ledger.tasks, task],
-      purchasePauses: pause ? [...ledger.purchasePauses, { skuId: rec.skuId, until, recommendationId: rec.recommendationId }] : ledger.purchasePauses,
-      recommendations: ledger.recommendations.map(row => row === rec ? { ...row, status: 'task-created', decision: { at: now } } : row),
-    }, [task.taskId]);
+    const taskId = 'task-' + eventId;
+    return result(acceptArrangement(ledger, rec, now, taskId), [taskId]);
   }
 
   const cart = ledger.carts.find(row => row.cartId === command.cartId);
   if (!cart || cart.version !== command.version) return { reason: '草稿有新版本，请重新核对。' };
   const replace = (next: PurchaseCart) => ledger.carts.map(row => row === cart ? next : row);
   if (command.type === 'edit-cart') {
-    if (cart.status !== 'editing' || !cart.lines.some(line => line.skuId === command.skuId) || !Number.isSafeInteger(command.packs) || command.packs < 0 || command.packs > 9999) {
+    const line = cart.lines.find(line => line.skuId === command.skuId);
+    if (cart.status !== 'editing' || !line || !validPacks(command.packs) ||
+      (command.source !== undefined && line.sourcePacks?.[command.source] === undefined)) {
       return { reason: '请选择可编辑的采购行并填写整数箱数。' };
     }
     const pauseExceptions = command.allowPause === undefined ? cart.pauseExceptions :
       [...cart.pauseExceptions.filter(id => id !== command.skuId), ...(command.allowPause ? [command.skuId] : [])];
-    const draft = { ...cart, overrides: { ...cart.overrides, [command.skuId]: command.packs }, pauseExceptions, version: cart.version + 1 };
+    const draft: PurchaseCart = { ...cart, overrides: { ...cart.overrides, [command.skuId]: command.packs }, pauseExceptions, version: cart.version + 1 };
+    if (command.source !== undefined) {
+      const sourceOverrides = savedSourcePacks(cart);
+      sourceOverrides[command.source] = { ...sourceOverrides[command.source], [command.skuId]: command.packs };
+      delete draft.overrides[command.skuId];
+      draft.sourceOverrides = sourceOverrides;
+    }
     return result({ ...ledger, carts: replace(quoteCart(draft, ledger, state)) }, [cart.cartId]);
   }
 
@@ -178,7 +266,12 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
 
   if (command.type === 'confirm-cart') {
     if (cart.status !== 'editing' || !lines.length || cart.blockers.length) return { reason: cart.blockers.join('；') || '请先选择采购数量。' };
-    const ids = cart.linkedRecommendationIds.filter(id => ledger.recommendations.some(rec => rec.recommendationId === id && lines.some(line => line.skuId === rec.skuId)));
+    const selectedPacks = (rec: Recommendation) => {
+      const line = lines.find(line => line.skuId === rec.skuId);
+      const source = purchaseSource(rec);
+      return source === undefined ? undefined : line?.sourcePacks?.[source] ?? line?.orderPacks;
+    };
+    const ids = cart.linkedRecommendationIds.filter(id => ledger.recommendations.some(rec => rec.recommendationId === id && (selectedPacks(rec) ?? 0) > 0));
     const task: Task = {
       taskId: 'task-' + eventId, storeId, type: 'purchase', linkedRecommendationIds: ids, linkedIssueIds: [],
       payload: { cartId: cart.cartId, quotedPriceCents: cart.quotedPriceCents }, ownerRole: 'owner', status: 'pending',
@@ -189,12 +282,17 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
       tasks: [...ledger.tasks, task],
       recommendations: ledger.recommendations.map(rec => ids.includes(rec.recommendationId) ? {
         ...rec, status: 'task-created',
-        decision: { at: now, originalPacks: rec.purchase?.recommendedPacks, selectedPacks: lines.find(line => line.skuId === rec.skuId)?.orderPacks },
+        decision: { at: now, originalPacks: rec.purchase?.recommendedPacks, selectedPacks: selectedPacks(rec) },
       } : rec),
     }, [cart.cartId, task.taskId]);
   }
 
   if (cart.status !== 'confirmed') return { reason: '请先确认采购草稿。' };
+  const { budgetCents, spentCents, reservedCents } = roundPurchaseBudget(ledger, simulationDay(now));
+  if ((cart.sourceOverrides || ledger.roundBudget?.day === simulationDay(now)) && lines.some(line => !line.trial) &&
+    (budgetCents === null || spentCents + reservedCents > budgetCents)) {
+    return { reason: budgetCents === null ? '采购预算待确认' : '超出可用预算' };
+  }
   const dates = [...new Set(lines.map(line => line.deliveryDate))];
   const orders: Order[] = dates.map((date, index) => ({
     orderId: 'order-' + eventId + '-' + (index + 1), storeId, cartId: cart.cartId, status: 'confirmed', channel: 'platform',

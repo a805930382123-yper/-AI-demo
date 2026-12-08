@@ -1,5 +1,5 @@
 import { dayMs, historicalWindow, simulationDay } from './dates.ts';
-import type { DemandDay, Order, Product, PurchaseCalculation, StoreLedger } from './types';
+import type { DemandDay, Order, Product, PurchaseCalculation, PurchaseSource, Recommendation, SkuId, StoreLedger } from './types';
 
 export function dateAfter(date: string, days: number) {
   return new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
@@ -41,16 +41,71 @@ export function regularDemand(ledger: StoreLedger, product: Product, now: number
   return { records, covered, sold, dailyUnits, coverageDays, excludedDays: excluded.size, days };
 }
 
-export function remainingPurchaseBudget(ledger: StoreLedger, today: string) {
-  const budget = ledger.store.constraints.purchaseBudgetCents;
-  if (budget === null) return null;
+export function roundPurchaseBudget(ledger: StoreLedger, today: string) {
+  const budgetCents = ledger.roundBudget?.day === today ? ledger.roundBudget.budgetCents : ledger.store.constraints.purchaseBudgetCents;
   const orders = ledger.orders.filter(order => order.status !== 'cancelled' && simulationDay(order.confirmedAt) >= today &&
     order.lines.some(line => !line.trial));
-  const spent = orders.flatMap(order => order.lines).filter(line => !line.trial)
-    .reduce((sum, line) => sum + Math.round((line.units - line.cancelledUnits) / line.packSize * line.packPriceCents), 0);
-  const reserved = ledger.carts.filter(cart => cart.status === 'confirmed')
-    .flatMap(cart => cart.lines).filter(line => !line.trial).reduce((sum, line) => sum + line.amountCents, 0);
-  return Math.max(0, budget - spent - reserved);
+  let spentCents = 0;
+  let dailyCommittedCents = 0;
+  for (const order of orders) {
+    const cart = ledger.carts.find(row => row.cartId === order.cartId);
+    for (const line of order.lines.filter(row => !row.trial)) {
+      const netPacks = (line.units - line.cancelledUnits) / line.packSize;
+      const dailyPacks = cart?.lines.find(row => row.skuId === line.skuId)?.sourcePacks?.daily ?? 0;
+      spentCents += Math.round(netPacks * line.packPriceCents);
+      dailyCommittedCents += Math.round(Math.min(dailyPacks, netPacks) * line.packPriceCents);
+    }
+  }
+  const reserved = ledger.carts.filter(cart => cart.status === 'confirmed').flatMap(cart => cart.lines).filter(line => !line.trial);
+  const reservedCents = reserved.reduce((sum, line) => sum + line.amountCents, 0);
+  dailyCommittedCents += reserved.reduce((sum, line) => sum + (line.sourcePacks?.daily ?? 0) * line.packPriceCents, 0);
+  return { budgetCents, spentCents, reservedCents, dailyCommittedCents,
+    remainingCents: budgetCents === null ? null : Math.max(0, budgetCents - spentCents - reservedCents) };
+}
+
+export function remainingPurchaseBudget(ledger: StoreLedger, today: string) {
+  return roundPurchaseBudget(ledger, today).remainingCents;
+}
+
+type PackSelection = { skuId: SkuId; packs: number };
+
+export function allocateHolidayBudget(ledger: StoreLedger, today: string, dailySelections?: PackSelection[], holidaySelections?: PackSelection[]) {
+  const { budgetCents, spentCents, reservedCents, dailyCommittedCents, remainingCents: uncommitted } = roundPurchaseBudget(ledger, today);
+  const draft = ledger.carts.find(cart => cart.status === 'editing' || cart.status === 'review');
+  const savedDaily = draft && (draft.sourceOverrides?.daily !== undefined || draft.lines.some(line => line.sourcePacks?.daily !== undefined))
+    ? draft.lines.flatMap(line => line.sourcePacks?.daily === undefined ? [] : [{ skuId: line.skuId, packs: line.sourcePacks.daily }]) : undefined;
+  const recommendations = ledger.recommendations.filter((row): row is Recommendation & { purchase: PurchaseCalculation } =>
+    row.status === 'pending' && row.confidence !== 'pending' && row.purchase !== undefined)
+    .sort((a, b) => a.skuId.localeCompare(b.skuId));
+  let available = uncommitted ?? 0;
+  function allocate(type: Recommendation['type'], selections: PackSelection[] | undefined, daily: PackSelection[] = []) {
+    return recommendations.filter(row => row.type === type).map(recommendation => {
+      const { skuId, purchase: { recommendedPacks, packPriceCents } } = recommendation;
+      const dailyPacks = daily.find(row => row.skuId === skuId)?.packs ?? 0;
+      const requestedPacks = Math.max(0, recommendedPacks - dailyPacks);
+      const packs = selections ? selections.find(row => row.skuId === skuId)?.packs ?? 0 : Math.min(requestedPacks, Math.max(0, Math.floor(available / packPriceCents)));
+      const amountCents = packs * packPriceCents;
+      available -= amountCents;
+      return { recommendation, requestedPacks, packs, deferredPacks: Math.max(0, requestedPacks - packs), amountCents };
+    }).filter(row => row.requestedPacks > 0 || row.packs > 0);
+  }
+
+  const daily = allocate('replenish', dailySelections ?? savedDaily);
+  const dailyAmountCents = daily.reduce((sum, row) => sum + row.amountCents, 0);
+  const holidayAvailableCents = uncommitted === null ? null : Math.max(0, uncommitted - dailyAmountCents);
+  const holiday = allocate('holiday', holidaySelections, daily.map(row => ({ skuId: row.recommendation.skuId, packs: row.packs })));
+  const selectedAmountCents = holiday.reduce((sum, row) => sum + row.amountCents, 0);
+  const totalCents = spentCents + reservedCents + dailyAmountCents + selectedAmountCents;
+  const remainingCents = budgetCents === null ? null : Math.max(0, budgetCents - totalCents);
+  const overBudgetCents = budgetCents === null ? 0 : Math.max(0, totalCents - budgetCents);
+  return { budgetCents, spentCents, reservedCents, dailyCommittedCents, dailyAmountCents, holidayAvailableCents, selectedAmountCents, totalCents,
+    remainingCents, overBudgetCents, daily, holiday };
+}
+
+export function purchaseSource(rec: Recommendation): PurchaseSource | undefined {
+  if (rec.type === 'replenish') return 'daily';
+  if (rec.type === 'holiday' || rec.type === 'trial') return rec.type;
+  return undefined;
 }
 
 export function coordinatePurchase(

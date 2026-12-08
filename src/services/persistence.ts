@@ -121,6 +121,22 @@ function parseDecisionCommand(input: Record<string, unknown>, business: Business
     return { ...base, type, weather: input.weather, purchaseBudgetCents: input.purchaseBudgetCents,
       coverageDays: input.coverageDays, trialBudgetCents: input.trialBudgetCents };
   }
+  if (type === 'set-round-budget' && (input.budgetCents === null || typeof input.budgetCents === 'number')) {
+    return { ...base, type, budgetCents: input.budgetCents };
+  }
+  const { source } = input;
+  if (type === 'save-purchase-list' && (source === 'daily' || source === 'holiday' || source === 'trial') && Array.isArray(input.selections)) {
+    const selections = [];
+    for (const row of input.selections as unknown[]) {
+      if (!isObject(row) || typeof row.recommendationId !== 'string' || typeof row.revision !== 'number' || typeof row.packs !== 'number') return null;
+      selections.push({ recommendationId: row.recommendationId, revision: row.revision, packs: row.packs });
+    }
+    return { ...base, type, source, selections };
+  }
+  if (type === 'queue-arrangement' && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
+    return { ...base, type, recommendationId: input.recommendationId, revision: input.revision };
+  }
+  if (type === 'confirm-arrangements') return { ...base, type };
   if ((type === 'decide-recommendation' || type === 'add-to-cart') && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
     const linked = { ...base, recommendationId: input.recommendationId, revision: input.revision };
     if (type === 'add-to-cart') return { ...linked, type };
@@ -132,8 +148,10 @@ function parseDecisionCommand(input: Record<string, unknown>, business: Business
     typeof input.cartId === 'string' && typeof input.version === 'number') {
     const cart = { ...base, cartId: input.cartId, version: input.version };
     if (type !== 'edit-cart') return { ...cart, type };
-    if (skuId && typeof input.packs === 'number' && (input.allowPause === undefined || typeof input.allowPause === 'boolean')) {
-      return { ...cart, type, skuId, packs: input.packs, allowPause: input.allowPause };
+    if (skuId && typeof input.packs === 'number' && (input.allowPause === undefined || typeof input.allowPause === 'boolean') &&
+      (source === undefined || source === 'daily' || source === 'holiday' || source === 'trial')) {
+      return { ...cart, type, skuId, packs: input.packs, ...(input.allowPause !== undefined && { allowPause: input.allowPause }),
+        ...(source !== undefined && { source }) };
     }
   }
   if (type === 'set-sales-estimate' && skuId && typeof input.dailyUnits === 'number' && typeof input.noIncoming === 'boolean') {

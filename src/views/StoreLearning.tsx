@@ -490,6 +490,8 @@ const eventName: Record<BusinessEvent['type'] | Extract<BusinessEvent['payload']
   'clock-advanced': '推进模拟时间', 'book-stock-synced': '同步账面库存', 'inventory-started': '开始盘点',
   'inventory-draft-saved': '保存盘点草稿', 'inventory-confirmed': '确认盘点', 'simulation-scheduled': '安排模拟履约',
   'scheduled-event-skipped': '跳过排程事件', 'set-forecast-settings': '更新天气或采购预算',
+  'set-round-budget': '调整本轮采购预算', 'save-purchase-list': '保存采购子清单',
+  'queue-arrangement': '加入店内安排', 'confirm-arrangements': '确认店内安排',
   'decide-recommendation': '处理经营建议', 'add-to-cart': '加入进货清单', 'edit-cart': '调整进货清单',
   'confirm-cart': '确认进货清单', 'confirm-demo-order': '提交悦合集模拟订单', 'cancel-cart': '取消进货清单',
   'set-sales-estimate': '更新销量估算', 'report-external-purchase': '登记其他渠道进货', 'confirm-external-purchase': '确认其他渠道进货',

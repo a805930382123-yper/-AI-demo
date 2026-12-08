@@ -1,4 +1,4 @@
-import type { AuthorizationScope, ExternalPurchaseReport, InventoryConfirmation, InventoryReading, InventorySession, LocationId, SkuId, StoreId, Weather } from './types';
+import type { AuthorizationScope, ExternalPurchaseReport, InventoryConfirmation, InventoryReading, InventorySession, LocationId, PurchaseSelection, PurchaseSource, SkuId, StoreId, Weather } from './types';
 
 export type InventoryCommand = { storeId: StoreId; sessionId: string } & (
   | { type: 'start-inventory'; scope: InventorySession['scope']; targetIds: (SkuId | LocationId)[] }
@@ -8,9 +8,13 @@ export type InventoryCommand = { storeId: StoreId; sessionId: string } & (
 
 export type DecisionCommand = { storeId: StoreId } & (
   | { type: 'set-forecast-settings'; weather: Weather; purchaseBudgetCents: number | null; coverageDays?: number; trialBudgetCents?: number | null }
+  | { type: 'set-round-budget'; budgetCents: number | null }
+  | { type: 'save-purchase-list'; source: PurchaseSource; selections: PurchaseSelection[] }
+  | { type: 'queue-arrangement'; recommendationId: string; revision: number }
+  | { type: 'confirm-arrangements' }
   | { type: 'decide-recommendation'; recommendationId: string; revision: number; choice: 'accept' | 'decline' | 'defer'; reason?: string }
   | { type: 'add-to-cart'; recommendationId: string; revision: number }
-  | { type: 'edit-cart'; cartId: string; version: number; skuId: SkuId; packs: number; allowPause?: boolean }
+  | { type: 'edit-cart'; cartId: string; version: number; skuId: SkuId; packs: number; allowPause?: boolean; source?: PurchaseSource }
   | { type: 'confirm-cart' | 'confirm-demo-order' | 'cancel-cart'; cartId: string; version: number }
   | { type: 'set-sales-estimate'; skuId: SkuId; dailyUnits: number; noIncoming: boolean }
   | ({ type: 'report-external-purchase' } & Pick<ExternalPurchaseReport, 'skuId' | 'packs' | 'arrived' | 'expectedAt'>)

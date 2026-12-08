@@ -43,3 +43,9 @@
 .daily-stock-actions, .daily-checkout { display: flex; justify-content: space-between; gap: 5px; align-items: center; }
 .daily-stock-actions > strong { font-size: 19px; color: var(--brand-red-deep); }
 .daily-checkout { padding: 6px 0; }
+
+.final-list-title { display: flex; align-items: center; gap: 6px; margin: 8px 0; font-size: 15px; font-weight: 750; }
+.final-list-title svg { color: var(--brand-red); }
+.final-arrangements { margin-top: 16px; }
+.final-arrangements article { display: grid; gap: 3px; margin-block: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-card); font-size: 13px; }
+.final-arrangements article small { color: var(--muted); }

@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, BadgeCheck, MapPin, Package, Truck } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, ClipboardList, MapPin, Package, Truck } from 'lucide-react';
+import { resolveUpcomingHoliday, simulationDay } from '../domain/dates';
+import { roundPurchaseBudget } from '../domain/purchasePlanning';
 import type { Product, StoreLedger } from '../domain/types';
 import { CartPanel, cartNeedsAction } from './DecisionBoard';
 import type { ExecuteCommand } from './InventoryWorkbench';
@@ -11,33 +13,63 @@ const money = (cents: number) => `¥${(cents / 100).toLocaleString('zh-CN', { ma
 
 export function StoreBag({ ledger, onOpen }: { ledger: StoreLedger; onOpen: () => void }) {
   const active = ledger.carts.filter(cartNeedsAction);
-  if (!active.length) return null;
+  const arrangements = ledger.arrangements?.length ?? 0;
+  if (!active.length && !arrangements) return null;
   const lines = active.flatMap(cart => cart.lines).filter(line => line.orderPacks > 0);
-  return <aside className="yue-bag" aria-label="待下单的进货清单"><Package size={18} aria-hidden="true" />
-    <div><strong>进货清单 · {new Set(lines.map(line => line.skuId)).size} 款 · {lines.reduce((total, line) => total + line.orderPacks, 0)} 箱</strong>
-      <p>{money(active.reduce((total, cart) => total + cart.quotedPriceCents, 0))}</p></div>
-    <button type="button" className="button primary small" onClick={onOpen}>去悦合集下单</button>
+  return <aside className="yue-bag" aria-label="待确认的经营清单"><Package size={18} aria-hidden="true" />
+    <div><strong>经营清单{active.length > 0 && ` · ${new Set(lines.map(line => line.skuId)).size} 款 · ${lines.reduce((total, line) => total + line.orderPacks, 0)} 箱`}</strong>
+      {active.length > 0 && <p>{money(active.reduce((total, cart) => total + cart.quotedPriceCents, 0))}</p>}
+      {arrangements > 0 && <small>{arrangements} 项店内安排</small>}</div>
+    <button type="button" className="button primary small" onClick={onOpen}>查看经营清单</button>
   </aside>;
 }
 
-export default function StoreCheckout({ ledger, products, execute, notice, cartId, onCheckout, onClose, onOrders }: {
-  ledger: StoreLedger; products: Product[]; execute: ExecuteCommand; notice: string; cartId?: string;
+export default function StoreCheckout({ ledger, products, now, execute, notice, cartId, onCheckout, onClose, onOrders }: {
+  ledger: StoreLedger; products: Product[]; now: number; execute: ExecuteCommand; notice: string; cartId?: string;
   onCheckout: (cartId: string) => void; onClose: () => void; onOrders: (orderId?: string) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const cart = cartId ? ledger.carts.find(row => row.cartId === cartId) : undefined;
-  if (!cart) return <StoreDialog label="进货清单" onClose={onClose}>
+  const budget = roundPurchaseBudget(ledger, simulationDay(now));
+  if (!cart) {
+    const arrangements = (ledger.arrangements ?? []).flatMap(row => {
+      const rec = ledger.recommendations.find(rec => rec.recommendationId === row.recommendationId && rec.revision === row.revision && rec.status === 'pending');
+      return rec ? [rec] : [];
+    });
+    const shopping = ledger.carts.filter(row => row.status === 'editing' || row.status === 'review');
+    const regularAmount = shopping.flatMap(row => row.lines).filter(line => !line.trial).reduce((sum, line) => sum + line.amountCents, 0);
+    const total = budget.spentCents + budget.reservedCents + regularAmount;
+    const overBudget = budget.budgetCents !== null && total > budget.budgetCents;
+    return <StoreDialog label="最终经营清单" onClose={onClose}>
     <div className="yue-drawer-body">
-      <CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} activeOnly onFailure={() => setFailed(true)} />
+      <h3 className="final-list-title"><Package size={17} aria-hidden="true" />采购清单</h3>
+      {budget.budgetCents !== null && <div className="holiday-card holiday-budget" data-over-budget={overBudget}>
+        <p>本轮预算 {money(budget.budgetCents)} · 已下单及预留 {money(budget.spentCents + budget.reservedCents)}</p>
+        <p>待确认 {money(regularAmount)} · {overBudget ? `超出预算 ${money(total - budget.budgetCents)}` : `剩余 ${money(budget.budgetCents - total)}`}</p>
+      </div>}
+      <CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} activeOnly onFailure={() => setFailed(true)}
+        overBudget={overBudget} holidayName={resolveUpcomingHoliday(now)?.name} />
+      <section className="final-arrangements" aria-label="店内安排">
+        <h3 className="final-list-title"><ClipboardList size={17} aria-hidden="true" />店内安排</h3>
+        {!arrangements.length && <p className="fact-empty">暂无待确认的店内安排。</p>}
+        {arrangements.map(rec => <article key={rec.recommendationId} data-recommendation-id={rec.recommendationId} data-sku={rec.skuId} data-type={rec.type}>
+          <strong>{rec.title}</strong><small>{products.find(product => product.skuId === rec.skuId)?.name}</small>
+        </article>)}
+        {arrangements.length > 0 && <button type="button" className="button primary" onClick={() => {
+          setFailed(!execute({ type: 'confirm-arrangements', storeId: ledger.store.storeId, commandId: crypto.getRandomValues(new Uint32Array(4)).join('-') }));
+        }}>确认待执行事项</button>}
+      </section>
       {failed && notice && <p role="alert" className="r3-warning">{notice}</p>}
     </div>
   </StoreDialog>;
+  }
 
   const submitted = cart.status === 'handed-off';
   const orders = ledger.orders.filter(order => order.cartId === cart.cartId);
   const lines = cart.lines.filter(line => line.orderPacks > 0);
   const goBack = () => { setFailed(false); onClose(); };
-  return <StoreDialog label="悦合集 · 确认订单" onClose={goBack} fullPage>
+  const overBudget = budget.budgetCents !== null && budget.spentCents + budget.reservedCents > budget.budgetCents;
+  return <StoreDialog label="悦合集 · 确认订单（模拟页）" onClose={goBack} fullPage>
     <div className="yue-checkout" data-cart-id={cart.cartId} data-cart-status={cart.status}>
       <header className="yue-checkout-header">
         <button type="button" className="icon-button" onClick={goBack} aria-label="返回 AI 助手"><ArrowLeft size={19} /></button>
@@ -70,7 +102,8 @@ export default function StoreCheckout({ ledger, products, execute, notice, cartI
         <footer className="yue-checkout-footer">
           {failed && notice && <p role="alert" className="r3-warning">{notice}</p>}
           <div className="yue-checkout-total"><span>应付总额</span><strong>{money(cart.quotedPriceCents)}</strong></div>
-          <button type="button" className="button primary" disabled={cart.status !== 'confirmed'} onClick={() => {
+          {overBudget && <p className="r3-warning" role="alert">采购金额超出本轮预算，请先调整采购清单。</p>}
+          <button type="button" className="button primary" disabled={cart.status !== 'confirmed' || overBudget} onClick={() => {
             setFailed(!execute({ type: 'confirm-demo-order', storeId: ledger.store.storeId, cartId: cart.cartId,
               version: cart.version, commandId: crypto.getRandomValues(new Uint32Array(4)).join('-') }));
           }}>提交悦合集订单（模拟）</button>

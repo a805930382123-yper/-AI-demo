@@ -1,12 +1,12 @@
 import { BatteryFull, CalendarDays, ChevronRight, ClipboardList, House, LayoutGrid, Megaphone, MessageCircle, Package, PackagePlus, PauseCircle, Store, UserRound, Wifi } from 'lucide-react';
 import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
-import { holidayStockLabel, resolveUpcomingHoliday } from '../domain/dates';
+import { holidayStockLabel, resolveUpcomingHoliday, simulationDay } from '../domain/dates';
 import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
 import type { DataQuality, FactSource, InventoryFact, LocationId, SkuId, StoreId, StoreLedger, Task, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
-import DecisionBoard, { cartNeedsAction, decisionGroups, type DecisionSection } from './DecisionBoard';
+import DecisionBoard, { cartNeedsAction, decisionGroups, type DecisionSection, type PurchaseDrafts } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
 import { HubEventTimeline, HubTrace, StorePreferences } from './StoreLearning';
@@ -79,6 +79,8 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   const [overlay, setOverlay] = useState<{ kind: 'ask' | 'bag' | 'checkout'; cartId?: string }>();
   const [stockFilter, setStockFilter] = useState<keyof typeof stockFilters>('all');
   const [historyOnly, setHistoryOnly] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, PurchaseDrafts>>({});
+  const draftKey = `${ledger.store.storeId}/${simulationDay(facts.clock)}`;
   const owner = view === 'mobile';
   const { products, events } = business;
   const showFullTasks = facts.canSeeOperations && facts.canSeeLedger;
@@ -238,7 +240,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {chosen === 'taskMenu' && <div className="task-action-grid" aria-label="经营动作">
         {actionTiles.map(([group, name, Icon]) => {
           const holiday = group === 'holiday' ? resolveUpcomingHoliday(facts.clock) : undefined;
-          const count = group === 'cart' ? ledger.carts.filter(cartNeedsAction).length :
+          const count = group === 'cart' ? ledger.carts.filter(cartNeedsAction).length + (ledger.arrangements?.length ?? 0) :
             group === 'holiday' && !business.seasonalForecasts.some(forecast => holiday && forecast.storeId === ledger.store.storeId &&
               forecast.days[0]?.date === holiday.start && forecast.days.at(-1)?.date === holiday.end) ? 0 :
               ledger.recommendations.filter(rec => rec.status === 'pending' && rec.validUntil > facts.clock && !rec.payload.planId &&
@@ -252,6 +254,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {owner && chosen === 'actions' && <button type="button" className="button subtle small" onClick={() => navigate('taskMenu')}>‹ 返回我要办的</button>}
       {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
         seasonalForecasts={business.seasonalForecasts}
+        drafts={drafts[draftKey]} onDrafts={next => setDrafts(current => ({ ...current, [draftKey]: next }))} notice={notice}
         execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
       {(chosen === 'tasks' || chosen === 'campaigns') && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
         execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined} onVerify={owner ? onVerify : undefined}
@@ -281,10 +284,14 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       <StoreBag ledger={ledger} onOpen={openBag} />
       {primary}
       <StoreDialog label="问一问 AI 助手" open={overlay?.kind === 'ask'} onClose={() => setOverlay(undefined)}>
-        <div className="yue-drawer-body"><StoreQuestions key={ledger.store.storeId} ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice}
-          onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }} onBag={openBag} /></div>
+        <div className="yue-drawer-body"><StoreQuestions key={ledger.store.storeId} ledger={ledger} products={products} now={facts.clock} forecasts={business.seasonalForecasts}
+          execute={execute} notice={notice} onBag={openBag}
+          onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }}
+          onItems={group => { setOverlay(undefined); openItems(group); }} onVerify={sku => { setOverlay(undefined); onVerify(sku); }}
+          onTasks={(task, orderId) => { setOverlay(undefined); chooseTask(task, orderId ? 'purchase' : undefined, orderId); }}
+          onCount={() => { setOverlay(undefined); setSelected(null); navigate('count'); }} /></div>
       </StoreDialog>
-      {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} execute={execute} notice={notice} cartId={overlay.cartId}
+      {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice} cartId={overlay.cartId}
         onCheckout={onCheckout} onClose={() => setOverlay(undefined)} onOrders={orderId => { setOverlay(undefined); chooseTask(undefined, 'purchase', orderId); }} />}
     </div>
   </main> : <main className="fact-desktop">{heading}<div className="r6-desktop-grid">{primary}<div className="r6-desktop-content">{content}</div></div></main>;

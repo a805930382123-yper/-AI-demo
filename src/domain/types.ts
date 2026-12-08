@@ -151,6 +151,8 @@ export interface PurchaseLine {
 }
 
 export type DemandKind = 'daily' | 'holiday' | 'trial';
+export type PurchaseSource = DemandKind;
+export type PurchaseSelection = { recommendationId: string; revision: number; packs: number };
 export type Weather = 'normal' | 'hot' | 'rain';
 
 export interface DemandDay {
@@ -160,6 +162,7 @@ export interface DemandDay {
 }
 
 export interface PurchaseCalculation extends PurchaseLine {
+  sourcePacks?: Partial<Record<PurchaseSource, number>>;
   demand: DemandDay[];
   startingUnits: number;
   incomingUnits: number;
@@ -186,6 +189,7 @@ export interface PurchaseCart {
   linkedRecommendationIds: string[];
   lines: PurchaseCalculation[];
   overrides: Partial<Record<SkuId, number>>;
+  sourceOverrides?: Partial<Record<PurchaseSource, Partial<Record<SkuId, number>>>>;
   pauseExceptions: SkuId[];
   blockers: string[];
   status: 'editing' | 'confirmed' | 'handed-off' | 'cancelled' | 'expired' | 'review';
@@ -377,6 +381,7 @@ export interface SeasonalForecast {
   forecastId: string;
   storeId: StoreId;
   skuId: SkuId;
+  recentDailyUnits?: number;
   days: { date: string; normal: number; hot: number; rain: number }[];
 }
 
@@ -418,6 +423,8 @@ export interface StoreLedger {
   memories: Memory[];
   evaluations: Evaluation[];
   weather: Weather;
+  roundBudget?: { day: string; budgetCents: number };
+  arrangements?: { recommendationId: string; revision: number }[];
   purchasePauses: { skuId: SkuId; until: number; recommendationId: string }[];
   externalPurchases: ExternalPurchaseReport[];
   salesEstimates: { skuId: SkuId; dailyUnits: number; noIncoming: boolean; eventId: string }[];

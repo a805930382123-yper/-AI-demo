@@ -1,5 +1,5 @@
 import type { BusinessState } from './businessState';
-import { dayMs, historicalWindow } from './dates.ts';
+import { dayMs, historicalWindow, resolveUpcomingHoliday } from './dates.ts';
 import { coordinatePurchase, dateAfter, regularDemand } from './purchasePlanning.ts';
 import { trialInputs } from './trialContext.ts';
 import type { DemandDay, Issue, Product, Recommendation, RecommendationKind, StoreLedger } from './types';
@@ -11,6 +11,7 @@ type Candidate = Omit<Recommendation, 'recommendationId' | 'status' | 'revision'
 export function refreshRecommendations(ledger: StoreLedger, state: Pick<BusinessState, 'clock' | 'products' | 'peerSamples' | 'resources' | 'seasonalForecasts'>): StoreLedger {
   const now = state.clock.now;
   const { firstDay, today } = historicalWindow(now);
+  const upcomingHoliday = resolveUpcomingHoliday(now);
   const candidates: Candidate[] = [];
   const opportunities: Issue[] = [];
   const open = ledger.issues.filter(issue => issue.status !== 'resolved' && issue.status !== 'excluded');
@@ -83,10 +84,19 @@ export function refreshRecommendations(ledger: StoreLedger, state: Pick<Business
       });
     }
 
-    const seasonal = state.seasonalForecasts.find(row => row.storeId === store.storeId && row.skuId === skuId);
+    const seasonal = state.seasonalForecasts.find(row => row.storeId === store.storeId && row.skuId === skuId &&
+      row.days[0]?.date === upcomingHoliday?.start && row.days.at(-1)?.date === upcomingHoliday?.end);
     const future = seasonal?.days.filter(day => day.date >= today);
     if (inStore && actual !== null && future?.length) {
+      const preHoliday: DemandDay[] = [];
+      const preHolidayDaily = dailyUnits ?? seasonal?.recentDailyUnits;
+      if (preHolidayDaily !== undefined) {
+        for (let date = today; date < seasonal!.days[0].date; date = dateAfter(date, 1)) {
+          preHoliday.push({ date, units: preHolidayDaily, kind: 'daily' });
+        }
+      }
       const purchase = coordinatePurchase(ledger, product, [...regularDays,
+        ...preHoliday,
         ...future.map(day => ({ date: day.date, units: day[ledger.weather], kind: 'holiday' as const }))], now);
       candidates.push({ ...base(product, 'holiday', '节日备货建议'), confidence: item?.total.quality === 'estimated' ? 'estimated' : 'verified',
         linkedIssueIds: issues.filter(issue => issue.type === 'stock-shortage').map(issue => issue.issueId),

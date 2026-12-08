@@ -1,0 +1,10 @@
+.store-questions { display: grid; gap: 10px; }
+.question-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.question-shortcuts .button { min-height: 42px; }
+.question-shortcuts .button[aria-pressed="true"] { border-color: var(--brand-red); }
+.store-questions .r6-answer { display: grid; gap: 8px; margin: 0; }
+.store-questions .r6-answer > p { margin: 0; }
+.store-questions .r6-answer .button { justify-self: start; }
+.question-item { display: grid; gap: 5px; padding: 8px 0 0; border-top: 1px solid var(--line); }
+.question-item p { color: var(--muted); }
+.store-questions > .button { justify-self: start; }

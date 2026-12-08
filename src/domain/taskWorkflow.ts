@@ -4,8 +4,10 @@ import type { InventorySession, StoreLedger, Task } from './types';
 export function startInventoryTask(ledger: StoreLedger, session: InventorySession, eventId: string, now: number): StoreLedger {
   if (session.scope !== 'focus' || session.targetIds.length !== 1) return ledger;
   const skuId = session.targetIds[0];
-  const current = ledger.tasks.find(row => row.type === 'verification' && row.payload.skuId === skuId && row.status === 'working');
-  if (current) return { ...ledger, tasks: ledger.tasks.map(row => row === current ? { ...row, payload: { ...row.payload, sessionId: session.sessionId } } : row) };
+  const current = ledger.tasks.find(row => row.type === 'verification' && row.payload.skuId === skuId &&
+    (row.status === 'pending' || row.status === 'working'));
+  if (current) return { ...ledger, tasks: ledger.tasks.map(row => row === current ?
+    { ...row, status: 'working', payload: { ...row.payload, sessionId: session.sessionId } } : row) };
   const rec = ledger.recommendations.find(row => row.type === 'verify' && row.status === 'pending' && row.skuId === skuId);
   if (!rec) return ledger;
   const task: Task = {

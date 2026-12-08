@@ -55,3 +55,16 @@
 .r3-cart .quantity { display: inline-flex; align-items: center; gap: 3px; margin-top: 5px; }
 .r3-cart .quantity button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 5px; }
 .r3-cart .quantity input { width: 42px; padding: 5px; }
+
+.purchase-list { display: grid; gap: 8px; }
+.purchase-list > .daily-stock-card, .holiday-plan > .daily-stock-card { margin-block: 0; }
+.purchase-budget-choices { width: 100%; background: var(--bg-page); }
+.purchase-budget-choices button { flex: 1; }
+.purchase-budget-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.purchase-budget-totals dt { color: var(--muted); font-size: 11px; }
+.purchase-budget-totals dd { font-weight: 750; }
+.holiday-budget[data-over-budget='true'] { border-color: var(--brand-red); }
+.holiday-budget[data-over-budget='true'] .r3-warning { background: var(--brand-tint); color: var(--brand-red-deep); }
+.holiday-chart-products { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; background: var(--bg-page); }
+.holiday-chart-products button { flex: auto; padding-inline: 7px; font-size: 11px; }
+.holiday-chart-products + figcaption h4 { font-weight: 730; }

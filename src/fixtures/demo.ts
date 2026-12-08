@@ -1,6 +1,7 @@
 import type { BusinessState } from '../domain/businessState';
 import { dayMs } from '../domain/dates.ts';
 import { refreshIssues } from '../domain/diagnosis.ts';
+import { regularDemand } from '../domain/purchasePlanning.ts';
 import { refreshRecommendations } from '../domain/recommendations.ts';
 import { sampleLocations } from './locations.ts';
 import type {
@@ -183,8 +184,17 @@ export function initialBusinessState(): BusinessState {
   const state: BusinessState = {
     clock: { now: baselineTime, pendingEvents: [], processedEventIds: [], scenarioId: 'baseline', seedVersion: fixtureVersion },
     stores: ledgers.map(ledger => refreshIssues(ledger, products, baselineTime)), products, peerSamples, resources, plans: [], events: [],
-    seasonalForecasts: [{ forecastId: 'FORECAST-001', storeId: 'STORE-001', skuId: 'SKU-001',
-      days: Array.from({ length: 7 }, (_, i) => ({ date: '2026-10-0' + (i + 1), normal: 36, hot: 42, rain: 30 })) }],
+    seasonalForecasts: (['SKU-001', 'SKU-002', 'SKU-003'] as const).map((skuId, index) => {
+      const history = [45, 25, 19][index];
+      const hotFactor = [1.17, 1.19, 1.1][index];
+      const rainFactor = [0.83, 0.81, 0.9][index];
+      const product = products.find(row => row.skuId === skuId)!;
+      const { dailyUnits } = regularDemand(ledgers[0], product, baselineTime);
+      const normal = Math.round(0.6 * dailyUnits! + 0.4 * history);
+      return { forecastId: `FORECAST-00${index + 1}`, storeId: 'STORE-001', skuId, recentDailyUnits: dailyUnits ?? undefined,
+        days: Array.from({ length: 7 }, (_, i) => ({ date: `2026-10-0${i + 1}`, normal,
+          hot: Math.round(normal * hotFactor), rain: Math.round(normal * rainFactor) })) };
+    }),
   };
   return { ...state, stores: state.stores.map(ledger => refreshRecommendations(ledger, state)) };
 }
