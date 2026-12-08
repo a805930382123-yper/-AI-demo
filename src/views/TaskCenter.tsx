@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
 import { dayMs } from '../domain/dates';
+import { canRestoreRecommendation } from '../domain/decisionCommands';
 import type { BusinessEvent } from '../domain/events';
 import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
 import type { Order, Product, SkuId, StoreLedger, Task } from '../domain/types';
 import { formatSimulationTime } from '../selectors/storeFacts';
-import { CartPanel } from './DecisionBoard';
+import { CartPanel, ResumePurchaseButton } from './DecisionBoard';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { StoreDisclosure } from './StoreDisclosure';
+import type { RequestStoreConfirmation } from './StoreDialog';
 import { StoreCampaigns, TrialReviews } from './StoreLearning';
 import { platformStorePlans } from '../selectors/operations';
 import type { ExecuteBatch } from './StoreQuickStock';
@@ -25,10 +27,11 @@ const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(tas
 const activityTasks: Task['type'][] = ['trial', 'promotion', 'expiry', 'quarantine'];
 
 export default function TaskCenter({ ledger, state, execute, executeBatch, onVerify, limited = false, canSeePurchase = true,
-  initialTab, taskId, orderId, onCheckout, onPurchase }: {
+  initialTab, taskId, orderId, onCheckout, onPurchase, requestConfirmation }: {
   ledger: StoreLedger; state: BusinessState;
   execute?: ExecuteCommand; executeBatch?: ExecuteBatch; onVerify?: (skuId: SkuId) => void; limited?: boolean; canSeePurchase?: boolean;
   initialTab?: TaskTab; taskId?: string; orderId?: string; onCheckout?: (cartId: string) => void; onPurchase?: () => void;
+  requestConfirmation?: RequestStoreConfirmation;
 }) {
   const [tab, setTab] = useState<TaskTab>(initialTab ?? (limited ? 'purchase' : 'suggestions'));
   const { products, events, clock: { now } } = state;
@@ -67,6 +70,7 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
     if (!open || response.status === 'declined') return stage === 'done';
     return response.status === 'accepted' ? stage === 'ongoing' : stage === 'pending';
   }) : [];
+  const restorable = execute && showHistory ? ledger.recommendations.filter(rec => canRestoreRecommendation(rec, now, ledger)) : [];
   return <section aria-label={execute ? '进度与订单' : '统一任务中心'}>
     {!execute && <div className="fact-overview"><h2>任务中心</h2></div>}
     {execute ? <>
@@ -87,7 +91,8 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
     {showCart && <StoreDisclosure className="r4-panel" title="确认或查看进货清单"><CartPanel ledger={ledger} products={products} onCheckout={onCheckout} /></StoreDisclosure>}
     {execute && (stage === 'ongoing' || initialTab === 'shop' && stage === 'pending') && <SaleForm ledger={ledger} products={products} execute={execute} />}
     {!showSuggestions && !orders.length && !showCart && !subset.length && !plans.length && <p className="fact-empty">当前状态没有任务。</p>}
-    {execute && onPurchase && plans.length > 0 && <StoreCampaigns state={state} ledger={ledger} execute={execute} onPurchase={onPurchase} plans={plans} />}
+    {execute && onPurchase && requestConfirmation && <StoreCampaigns state={state} ledger={ledger} execute={execute}
+      onPurchase={onPurchase} plans={plans} requestConfirmation={requestConfirmation} onStage={setStage} />}
     {reviewTasks.length > 0 && <TrialReviews state={state} ledger={ledger} execute={execute} executeBatch={executeBatch} tasks={reviewTasks} />}
     {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify}
       focused={task.taskId === taskId} onTrialCompleted={() => setStage('done')} />)}
@@ -101,6 +106,11 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
       </StoreDisclosure>}
       <StoreDisclosure className="r4-panel" title={execute ? '经营记录' : '业务事件记录'}>
         {timeline.length === 0 && <p>暂无业务事件。</p>}
+        {execute && restorable.map(rec => <div className="r4-simple" key={rec.recommendationId} data-recommendation-id={rec.recommendationId}>
+          <strong>{rec.title} · {rec.status === 'declined' ? '已拒绝' : '已暂缓'}</strong>
+          <button type="button" className="button secondary small" onClick={() => execute({ type: 'restore-recommendation', storeId: store.storeId,
+            recommendationId: rec.recommendationId, revision: rec.revision, commandId: nextId() })}>重新关注</button>
+        </div>)}
         {[...timeline].reverse().map(event => <div className="r4-simple" key={event.eventId} data-event-id={event.eventId}>
           <strong>{formatSimulationTime(event.occurredAt)} · {eventName(event)}</strong>
           {!execute && <small>{event.entityRefs.join(' · ')}</small>}
@@ -112,6 +122,8 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
 }
 
 function eventName(event: BusinessEvent) {
+  if (event.type === 'decision-recorded' && event.payload.type === 'resume-purchase') return '提前恢复进货';
+  if (event.type === 'decision-recorded' && event.payload.type === 'restore-recommendation') return '重新关注经营建议';
   if (event.type === 'fulfillment-recorded') return {
     'start-delivery': '开始配送', 'record-receipt': '登记收货或缺货', 'schedule-redelivery': '安排补送', 'cancel-order-lines': '取消未收数量',
     'start-task': '开始任务', 'complete-task': '完成任务', 'record-task-feedback': '记录店主反馈', 'record-sale': '登记模拟销售',
@@ -207,6 +219,8 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused, onT
     <p>计划时间 {formatSimulationTime(task.dueAt)}</p>
     {task.type === 'shelf-transfer' && <p>从{ledger.locations.find(row => row.locationId === task.payload.fromLocationId)?.name}移至{ledger.locations.find(row => row.locationId === task.payload.toLocationId)?.name} · {task.status === 'completed' ? '原计划 ' : ''}{task.payload.units} {product?.retailUnit}</p>}
     {task.type === 'purchase' && <p>随关联订单更新状态。</p>}
+    {task.type === 'pause-review' && product && execute && !isDone(task) &&
+      <ResumePurchaseButton ledger={ledger} skuId={product.skuId} now={now} execute={execute} recommendationId={task.linkedRecommendationIds[0]} />}
     {task.type === 'verification' && product && onVerify && !isDone(task) && <button className="button primary small" onClick={() => onVerify(product.skuId)}>继续核验</button>}
     {execute && task.type === 'trial' && task.status === 'waiting' &&
       <button className="button primary small" disabled={!canStartTrial} onClick={() => action('start-task')}>开始试卖</button>}

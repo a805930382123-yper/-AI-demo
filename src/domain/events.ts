@@ -12,6 +12,8 @@ export type DecisionCommand = { storeId: StoreId } & (
   | { type: 'save-purchase-list'; source: PurchaseSource; selections: PurchaseSelection[] }
   | { type: 'queue-arrangement'; recommendationId: string; revision: number }
   | { type: 'confirm-arrangements' }
+  | { type: 'resume-purchase'; skuId: SkuId; recommendationId: string }
+  | { type: 'restore-recommendation'; recommendationId: string; revision: number }
   | { type: 'decide-recommendation'; recommendationId: string; revision: number; choice: 'accept' | 'decline' | 'defer'; reason?: string }
   | { type: 'add-to-cart'; recommendationId: string; revision: number }
   | { type: 'edit-cart'; cartId: string; version: number; skuId: SkuId; packs: number; allowPause?: boolean; source?: PurchaseSource }
@@ -36,7 +38,8 @@ export type PlatformCommand =
   | { type: 'draft-platform-plan'; resourceId: string; origin: 'opportunity' | 'resource'; planId?: string; revision?: number }
   | { type: 'publish-platform-plan'; planId: string; revision: number; targetStores: StoreId[] }
   | { type: 'withdraw-platform-plan'; planId: string; revision: number }
-  | { type: 'respond-platform-plan'; planId: string; revision: number; storeId: StoreId; action: 'view' | 'accept' | 'decline'; reason?: string };
+  | { type: 'respond-platform-plan'; planId: string; revision: number; storeId: StoreId;
+    action: 'view' | 'accept' | 'decline' | 'note-decline-reason' | 'reconsider'; reason?: string };
 
 export type LearningCommand = { storeId: StoreId } & (
   | { type: 'set-authorization'; scopes: AuthorizationScope[] }

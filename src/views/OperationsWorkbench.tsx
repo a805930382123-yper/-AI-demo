@@ -16,7 +16,7 @@ export const money = (cents: number) => `¥${(cents / 100).toLocaleString('zh-CN
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 });
 const planLabel = { draft: '待发布', published: '已发布', withdrawn: '已撤回', running: '执行中', ended: '已结束', expired: '已过期' };
 const severityLabel: Record<Issue['severity'], string> = { urgent: '优先处理', today: '今日处理', plan: '安排跟进', opportunity: '经营机会' };
-const responseLabel = { unseen: '待查看', viewed: '已查看', accepted: '已采纳', declined: '已拒绝' };
+const responseLabel = { unseen: '待查看', viewed: '待决定', accepted: '已采纳', declined: '已拒绝' };
 const orderLabel = { confirmed: '待配送', shipping: '配送中', partial: '部分收货', completed: '已收货', cancelled: '已取消', exception: '有收货异常' };
 const authorizationLabel = { operations: '运营', ledger: '货盘', purchase: '采购', onboarding: '建档' };
 const scopes = Object.keys(authorizationLabel) as AuthorizationScope[];
@@ -260,7 +260,7 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
   const trial = Boolean(resource.initialPacks);
   const goal = resource.sellThroughTarget === undefined ? null : percent.format(resource.sellThroughTarget);
   const metrics = planFunnel(state, plan);
-  const stages = { 符合: metrics.eligible, 触达: metrics.reached, 查看: metrics.viewed, 采纳: metrics.accepted, 拒绝: metrics.declined,
+  const stages = { 符合: metrics.eligible, 触达: metrics.reached, 查看: metrics.viewed, 待决定: metrics.pendingDecision, 采纳: metrics.accepted, 拒绝: metrics.declined,
     [trial ? '开始试卖' : '开始执行']: metrics.started, 已复盘: metrics.reviewed };
   const totals = { 采纳率: metrics.acceptanceRate === null ? '—' : percent.format(metrics.acceptanceRate), 草稿金额: money(metrics.draftCents),
     已确认采购: money(metrics.confirmedCents), 实收金额: money(metrics.receivedCents) };

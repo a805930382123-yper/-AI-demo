@@ -6,13 +6,13 @@ import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
 import type { DataQuality, FactSource, InventoryFact, LocationId, SkuId, StoreId, StoreLedger, Task, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
-import DecisionBoard, { cartNeedsAction, decisionGroups, type DecisionSection, type PurchaseDrafts } from './DecisionBoard';
+import DecisionBoard, { cartNeedsAction, decisionGroups, ResumePurchaseButton, type DecisionSection, type PurchaseDrafts } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
 import { HubEventTimeline, HubTrace, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
 import StoreCheckout, { StoreBag } from './StoreCheckout';
-import StoreDialog from './StoreDialog';
+import StoreDialog, { type StoreConfirmation } from './StoreDialog';
 import StoreQuickStock, { type ExecuteBatch } from './StoreQuickStock';
 import { StoreDisclosure, YueBrandMark } from './StoreDisclosure';
 import StoreToday from './StoreToday';
@@ -77,6 +77,8 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   const [search, setSearch] = useState('');
   const [quickSku, setQuickSku] = useState<SkuId>();
   const [overlay, setOverlay] = useState<{ kind: 'ask' | 'bag' | 'checkout'; cartId?: string }>();
+  const [confirmation, setConfirmation] = useState<StoreConfirmation & { returnFocus: Element | null }>();
+  const [confirmationFailed, setConfirmationFailed] = useState(false);
   const [stockFilter, setStockFilter] = useState<keyof typeof stockFilters>('all');
   const [historyOnly, setHistoryOnly] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, PurchaseDrafts>>({});
@@ -99,6 +101,10 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
   };
   const chooseTask = (task?: Task, tab?: TaskTab, orderId?: string) => { navigate('tasks'); setOpenTask({ tab: tab ?? (task ? taskTabs[task.type] ?? 'activity' : undefined), id: task?.taskId, orderId }); };
   const openBag = () => setOverlay({ kind: 'bag' });
+  const requestConfirmation = (action: StoreConfirmation) => {
+    setConfirmationFailed(false);
+    setConfirmation({ ...action, returnFocus: document.activeElement });
+  };
   const onCheckout = (cartId: string) => setOverlay({ kind: 'checkout', cartId });
   const openItems = (group: DecisionSection) => {
     if (owner && group === 'cart') return openBag();
@@ -165,6 +171,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
             {batch.expiresAt} 到期 · {batch.quantity} {retailUnit} · {row.positions.find(position => position.locationId === batch.locationId)?.name}
           </li>)}</ul>}
           <button className="button subtle small" onClick={() => onVerify(skuId)}>核对或纠正库存</button>
+          <ResumePurchaseButton ledger={ledger} skuId={skuId} now={facts.clock} execute={execute} />
           {row.total?.observedAt != null && <small className="stock-item-source">{sources[row.total.source]} · {formatSimulationTime(row.total.observedAt)}</small>}
         </> : <>
           <dl className="fact-values">
@@ -254,11 +261,11 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {owner && chosen === 'actions' && <button type="button" className="button subtle small" onClick={() => navigate('taskMenu')}>‹ 返回我要办的</button>}
       {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
         seasonalForecasts={business.seasonalForecasts}
-        drafts={drafts[draftKey]} onDrafts={next => setDrafts(current => ({ ...current, [draftKey]: next }))} notice={notice}
+        drafts={drafts[draftKey]} onDrafts={next => setDrafts(current => ({ ...current, [draftKey]: next }))} notice={notice} requestConfirmation={owner ? requestConfirmation : undefined}
         execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
       {(chosen === 'tasks' || chosen === 'campaigns') && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
         execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined} onVerify={owner ? onVerify : undefined}
-        limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onPurchase={owner ? openBag : undefined} />}
+        limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onPurchase={owner ? openBag : undefined} requestConfirmation={owner ? requestConfirmation : undefined} />}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
           <div><dt>面积</dt><dd>{ledger.store.areaM2} ㎡</dd></div><div><dt>营业时间</dt><dd>{ledger.store.businessHours.opens}–{ledger.store.businessHours.closes}</dd></div>
@@ -283,16 +290,28 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         <MessageCircle size={17} aria-hidden="true" />问一问 AI 助手<ChevronRight size={16} aria-hidden="true" /></button></div>}
       <StoreBag ledger={ledger} onOpen={openBag} />
       {primary}
-      <StoreDialog label="问一问 AI 助手" open={overlay?.kind === 'ask'} onClose={() => setOverlay(undefined)}>
+      <StoreDialog label="问一问 AI 助手" open={overlay?.kind === 'ask'} inert={!!confirmation} onClose={() => setOverlay(undefined)}>
         <div className="yue-drawer-body"><StoreQuestions key={ledger.store.storeId} ledger={ledger} products={products} now={facts.clock} forecasts={business.seasonalForecasts}
-          execute={execute} notice={notice} onBag={openBag}
+          execute={execute} notice={notice} onBag={openBag} requestConfirmation={requestConfirmation}
           onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }}
           onItems={group => { setOverlay(undefined); openItems(group); }} onVerify={sku => { setOverlay(undefined); onVerify(sku); }}
           onTasks={(task, orderId) => { setOverlay(undefined); chooseTask(task, orderId ? 'purchase' : undefined, orderId); }}
           onCount={() => { setOverlay(undefined); setSelected(null); navigate('count'); }} /></div>
       </StoreDialog>
       {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice} cartId={overlay.cartId}
+        requestConfirmation={requestConfirmation} inert={!!confirmation}
         onCheckout={onCheckout} onClose={() => setOverlay(undefined)} onOrders={orderId => { setOverlay(undefined); chooseTask(undefined, 'purchase', orderId); }} />}
+      {confirmation && <StoreDialog label={confirmation.title} onClose={() => setConfirmation(undefined)} returnFocus={confirmation.returnFocus}>
+        <div className="yue-drawer-body yue-confirmation">
+          <p>{confirmation.detail}</p>
+          {confirmationFailed && notice && <p className="r3-warning" role="alert">{notice}</p>}
+          <div className="r2-tabs"><button type="button" className="button secondary" onClick={() => setConfirmation(undefined)}>{confirmation.cancelLabel ?? '再想想'}</button>
+            <button type="button" className="button primary" onClick={() => {
+              if (confirmation.onConfirm() === false) setConfirmationFailed(true);
+              else setConfirmation(undefined);
+            }}>{confirmation.confirmLabel}</button></div>
+        </div>
+      </StoreDialog>}
     </div>
   </main> : <main className="fact-desktop">{heading}<div className="r6-desktop-grid">{primary}<div className="r6-desktop-content">{content}</div></div></main>;
 }

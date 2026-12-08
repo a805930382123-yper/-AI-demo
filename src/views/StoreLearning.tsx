@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Calculator, ChevronRight, ClipboardList, Database, ScanSearch, Shapes } from 'lucide-react';
 import { Quantity } from '../Quantity';
 import type { BusinessState } from '../domain/businessState';
-import type { BusinessEvent } from '../domain/events';
+import type { BusinessEvent, PlatformCommand } from '../domain/events';
 import { trialEvaluation } from '../domain/learning';
 import { matchResource } from '../domain/platform';
 import { peerBenchmark } from '../domain/trialContext';
@@ -13,7 +13,7 @@ import { ForecastTimeline } from './DecisionBoard';
 import { HubEvidence } from './HubEvidence';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
-import StoreDialog from './StoreDialog';
+import StoreDialog, { type RequestStoreConfirmation } from './StoreDialog';
 import { StoreDisclosure } from './StoreDisclosure';
 import type { ExecuteBatch } from './StoreQuickStock';
 import './store-learning.css';
@@ -22,34 +22,65 @@ import './hub-trace.css';
 const permissions: Record<AuthorizationScope, string> = { operations: '运营活动与复盘', ledger: '经营货盘与诊断', purchase: '采购与收货', onboarding: '门店建档状态' };
 const memoryState = { candidate: '待明确确认', active: '已生效', corrected: '历史版本', withdrawn: '已撤回', expired: '已失效' };
 
-export function StoreCampaigns({ state, ledger, execute, onPurchase, plans }: {
+export function StoreCampaigns({ state, ledger, execute, onPurchase, plans, requestConfirmation, onStage }: {
   state: BusinessState; ledger: StoreLedger; execute: ExecuteCommand; onPurchase: () => void;
   plans: ReturnType<typeof platformStorePlans>;
+  requestConfirmation: RequestStoreConfirmation; onStage: (stage: 'pending' | 'ongoing' | 'done') => void;
 }) {
-  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [feedback, setFeedback] = useState<{ planId: string; revision: number }>();
+  const [reasonTag, setReasonTag] = useState('');
+  const [reasonNote, setReasonNote] = useState('');
+  const respond = (target: { planId: string; revision: number }, action: Extract<PlatformCommand, { type: 'respond-platform-plan' }>['action'], reason?: string) =>
+    execute({ type: 'respond-platform-plan', planId: target.planId, revision: target.revision, storeId: ledger.store.storeId, action, reason, commandId: operationsId() });
+  const reason = [reasonTag, reasonNote.trim()].filter(Boolean).join(' · ');
+  const closeFeedback = () => { setFeedback(undefined); setReasonTag(''); setReasonNote(''); };
+  if (!plans.length && !feedback) return null;
   return <section aria-label="门店活动">
-    <div className="fact-overview"><h2>门店活动</h2></div>
-    {!plans.length && <p className="fact-empty">暂无本店可查看的彩华计划。</p>}
-    {plans.map(({ plan, response, open }) => {
+    {plans.length > 0 && <div className="fact-overview"><h2>门店活动</h2></div>}
+    {plans.map(({ plan, response, open, canReconsider }) => {
       const resource = state.resources.find(row => row.resourceId === plan.resourceId)!;
       const key = `${plan.planId}/${plan.revision}`;
-      const respond = (action: 'view' | 'accept' | 'decline') => execute({ type: 'respond-platform-plan', planId: plan.planId, revision: plan.revision,
-        storeId: ledger.store.storeId, action, reason: action === 'decline' ? reasons[key] : undefined, commandId: operationsId() });
-      return <article className="r4-panel" key={key} data-store-plan={key}>
+      return <article className="r4-panel" key={key} data-store-plan={key} data-plan-response={response.status}>
         <h3>{resource.name}</h3><p>彩华商业推广 · {resource.trialDays ?? 7} 天</p>
         <small>{plan.start} 至 {plan.end}</small>
         {!open && <p>{plan.status === 'withdrawn' ? '活动已撤回' : '活动已停止报名'}</p>}
-        {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond('view')}>查看计划</button>}
+        {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond(plan, 'view')}>查看计划</button>}
         {response.status !== 'unseen' && <p>{resource.conditions}{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>}
         {response.status === 'viewed' && open && <>
-          <label className="r2-field">拒绝原因（选填）<input maxLength={400} placeholder="例如：货架空间不足" value={reasons[key] ?? ''} onChange={event => setReasons({ ...reasons, [key]: event.target.value })} /></label>
-          <div className="r2-tabs"><button className="button primary small" onClick={() => respond('accept')}>采纳此计划</button>
-            <button className="button secondary small" onClick={() => respond('decline')}>拒绝此计划</button></div>
+          <div className="r2-tabs"><button className="button primary small" onClick={() => { if (respond(plan, 'accept')) onStage('ongoing'); }}>
+            {resource.initialPacks ? '采纳试卖' : '采纳活动'}</button>
+            <button className="button secondary small" onClick={() => requestConfirmation({
+              title: '确认拒绝活动', detail: `确定不参加「${resource.name}」吗？`, confirmLabel: '确认拒绝',
+              onConfirm: () => {
+                if (!respond(plan, 'decline')) return false;
+                setFeedback(plan);
+                onStage('done');
+                return true;
+              },
+            })}>拒绝活动</button></div>
         </>}
-        {response.status === 'accepted' && <><p>已采纳</p>{resource.initialPacks && <button className="button secondary small" onClick={onPurchase}>查看进货清单</button>}</>}
-        {response.status === 'declined' && <p>已拒绝{response.reason && ` · ${response.reason}`}</p>}
+        {response.status === 'accepted' && <><p>已采纳</p>{resource.initialPacks && <button className="button secondary small" onClick={onPurchase}>查看采购清单</button>}</>}
+        {response.status === 'declined' && <><p>已拒绝{response.reason && ` · ${response.reason}`}</p>
+          {canReconsider && <button className="button secondary small" onClick={() => { if (respond(plan, 'reconsider')) onStage('pending'); }}>重新考虑</button>}
+        </>}
       </article>;
     })}
+    {feedback && <StoreDialog label="补充拒绝原因" onClose={closeFeedback}>
+      <div className="yue-drawer-body yue-confirmation">
+        <div className="capsules activity-reason-tags" aria-label="常用拒绝原因">
+          {['本周暂不引入新品', '预算不足', '货架空间不足'].map(tag => <button key={tag} type="button" aria-pressed={reasonTag === tag}
+            onClick={() => setReasonTag(reasonTag === tag ? '' : tag)}>{tag}</button>)}
+        </div>
+        <label className="r2-field">补充说明（选填）<textarea value={reasonNote} maxLength={380} placeholder="例如：在等上一批新品卖完"
+          onChange={event => setReasonNote(event.target.value)} /></label>
+        <div className="r2-tabs">
+          <button type="button" className="button secondary" onClick={closeFeedback}>跳过</button>
+          <button type="button" className="button primary" disabled={!reason} onClick={() => {
+            if (respond(feedback, 'note-decline-reason', reason)) closeFeedback();
+          }}>提交反馈</button>
+        </div>
+      </div>
+    </StoreDialog>}
   </section>;
 }
 
@@ -492,6 +523,7 @@ const eventName: Record<BusinessEvent['type'] | Extract<BusinessEvent['payload']
   'scheduled-event-skipped': '跳过排程事件', 'set-forecast-settings': '更新天气或采购预算',
   'set-round-budget': '调整本轮采购预算', 'save-purchase-list': '保存采购子清单',
   'queue-arrangement': '加入店内安排', 'confirm-arrangements': '确认店内安排',
+  'resume-purchase': '提前恢复进货', 'restore-recommendation': '重新关注经营建议',
   'decide-recommendation': '处理经营建议', 'add-to-cart': '加入进货清单', 'edit-cart': '调整进货清单',
   'confirm-cart': '确认进货清单', 'confirm-demo-order': '提交悦合集模拟订单', 'cancel-cart': '取消进货清单',
   'set-sales-estimate': '更新销量估算', 'report-external-purchase': '登记其他渠道进货', 'confirm-external-purchase': '确认其他渠道进货',
@@ -511,7 +543,8 @@ export function HubEventTimeline({ events, title = '业务事件时间线' }: { 
       {[...events].reverse().sort((a, b) => b.occurredAt - a.occurredAt).map(event => {
         const { payload } = event;
         const label = 'type' in payload ? payload.type === 'respond-platform-plan' ?
-          ({ view: '查看彩华计划', accept: '采纳彩华计划', decline: '拒绝彩华计划' })[payload.action] :
+          ({ view: '查看彩华计划', accept: '采纳彩华计划', decline: '拒绝彩华计划', 'note-decline-reason': '补充拒绝原因',
+            reconsider: '重新考虑彩华活动' })[payload.action] :
           payload.type === 'change-trial-memory' ?
             ({ confirm: '确认记忆', correct: '修改记忆', withdraw: '撤回记忆' })[payload.action] : eventName[payload.type] : eventName[event.type];
         return <li key={event.eventId} data-trace-event={event.eventId}>

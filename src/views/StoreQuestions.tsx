@@ -6,16 +6,17 @@ import { formatSimulationTime } from '../selectors/storeFacts';
 import type { DecisionSection } from './DecisionBoard';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
+import type { RequestStoreConfirmation } from './StoreDialog';
 import { storeRecommendationCopy } from './StoreToday';
 import './store-questions.css';
 
 const taskNames: Record<string, string> = { verification: '核对库存', 'shelf-transfer': '补货架', 'pause-review': '复核暂停进货',
   purchase: '跟进进货', trial: '跟进新品试卖', promotion: '跟进促销活动', expiry: '核对临期商品', quarantine: '隔离过期商品' };
 
-export default function StoreQuestions({ ledger, products, now, forecasts, execute, notice, onDiagnosis, onBag, onItems, onTasks, onVerify, onCount }: {
+export default function StoreQuestions({ ledger, products, now, forecasts, execute, notice, onDiagnosis, onBag, onItems, onTasks, onVerify, onCount, requestConfirmation }: {
   ledger: StoreLedger; products: Product[]; now: number; forecasts: SeasonalForecast[]; execute: ExecuteCommand; notice: string;
   onDiagnosis: (locationId: LocationId | '') => void; onBag: () => void; onItems: (section: DecisionSection) => void;
-  onTasks: (task?: Task, orderId?: string) => void; onVerify: (skuId: SkuId) => void; onCount: () => void;
+  onTasks: (task?: Task, orderId?: string) => void; onVerify: (skuId: SkuId) => void; onCount: () => void; requestConfirmation: RequestStoreConfirmation;
 }) {
   const [text, setText] = useState('');
   const [question, setQuestion] = useState<StoreQuestion>();
@@ -49,7 +50,9 @@ export default function StoreQuestions({ ledger, products, now, forecasts, execu
   const clearPreview = () => { setPreview(undefined); setReportIndex(undefined); setStatus(''); };
   const askStore = (key: StoreQuestion) => { setExternal(false); setQuestion(key); setAsked(false); setStatus(''); };
   const run = (command: Parameters<ExecuteCommand>[0], success: string) => {
-    setStatus(execute(command) ? success : 'failed');
+    const applied = execute(command);
+    setStatus(applied ? success : 'failed');
+    return applied;
   };
   const renderRecommendation = (rec: Recommendation, mode?: StoreQuestion) => {
     const product = products.find(row => row.skuId === rec.skuId)!;
@@ -66,10 +69,12 @@ export default function StoreQuestions({ ledger, products, now, forecasts, execu
         <p>{rec.type === 'estimate' || rec.confidence === 'estimated' ? '估算参考 · ' : ''}{purchase.recommendedPacks} 箱 · {money(purchase.amountCents)}</p>)}
       {rec.type !== 'holiday' && <p>{storeRecommendationCopy(rec, product)}</p>}
       {rec.type === 'verify' ? <button type="button" className="button secondary small" onClick={() => onVerify(rec.skuId)}>去核对{product.name}库存</button> :
-        rec.type === 'pause' && mode === 'slow' ? <button type="button" className="button secondary small" onClick={() => run({
-          type: 'decide-recommendation', storeId, recommendationId: rec.recommendationId,
-          revision: rec.revision, choice: 'accept', commandId: operationsId(),
-        }, `已暂停${product.name}进货，可在进度与订单查看复核安排。`)}>暂停进货 {payload.pauseDays} 天</button> :
+        rec.type === 'pause' && mode === 'slow' ? <button type="button" className="button secondary small" onClick={() => requestConfirmation({
+          title: '确认暂停进货', detail: `暂停「${product.name}」进货 ${payload.pauseDays} 天？`, confirmLabel: '确认暂停',
+          onConfirm: () => run({ type: 'decide-recommendation', storeId, recommendationId: rec.recommendationId,
+            revision: rec.revision, choice: 'accept', commandId: operationsId() },
+          `已暂停${product.name}进货，可在进度与订单查看复核安排。`),
+        })}>暂停进货 {payload.pauseDays} 天</button> :
         canAdd ? <button type="button" className="button secondary small" onClick={() => {
           if (inList || execute({ type: 'add-to-cart', storeId, recommendationId: rec.recommendationId, revision: rec.revision, commandId: operationsId() })) onBag();
           else setStatus('failed');

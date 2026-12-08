@@ -48,7 +48,8 @@ function parseOperationsCommand(input: Record<string, unknown>, business: Busine
       if (targetStores.every(id => id !== undefined)) return { ...plan, type, targetStores };
     }
     const { action, reason } = input;
-    if (type === 'respond-platform-plan' && storeId && (action === 'view' || action === 'accept' || action === 'decline') &&
+    if (type === 'respond-platform-plan' && storeId && (action === 'view' || action === 'accept' || action === 'decline' ||
+      action === 'note-decline-reason' || action === 'reconsider') &&
       (reason === undefined || typeof reason === 'string')) return { ...plan, storeId, type, action, reason };
   }
   if (!storeId) return null;
@@ -137,6 +138,9 @@ function parseDecisionCommand(input: Record<string, unknown>, business: Business
     return { ...base, type, recommendationId: input.recommendationId, revision: input.revision };
   }
   if (type === 'confirm-arrangements') return { ...base, type };
+  if (type === 'restore-recommendation' && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
+    return { ...base, type, recommendationId: input.recommendationId, revision: input.revision };
+  }
   if ((type === 'decide-recommendation' || type === 'add-to-cart') && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
     const linked = { ...base, recommendationId: input.recommendationId, revision: input.revision };
     if (type === 'add-to-cart') return { ...linked, type };
@@ -144,6 +148,9 @@ function parseDecisionCommand(input: Record<string, unknown>, business: Business
       (input.reason === undefined || typeof input.reason === 'string')) return { ...linked, type, choice: input.choice, reason: input.reason };
   }
   const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;
+  if (type === 'resume-purchase' && skuId && typeof input.recommendationId === 'string') {
+    return { ...base, type, skuId, recommendationId: input.recommendationId };
+  }
   if ((type === 'confirm-cart' || type === 'confirm-demo-order' || type === 'cancel-cart' || type === 'edit-cart') &&
     typeof input.cartId === 'string' && typeof input.version === 'number') {
     const cart = { ...base, cartId: input.cartId, version: input.version };

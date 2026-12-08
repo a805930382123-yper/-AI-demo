@@ -1,19 +1,22 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
-export default function StoreDialog({ label, children, onClose, fullPage = false, open = true }: {
-  label: string; children: ReactNode; onClose: () => void; fullPage?: boolean; open?: boolean;
+export type StoreConfirmation = { title: string; detail: string; confirmLabel: string; cancelLabel?: string; onConfirm: () => boolean | void };
+export type RequestStoreConfirmation = (confirmation: StoreConfirmation) => void;
+
+export default function StoreDialog({ label, children, onClose, fullPage = false, open = true, inert = false, returnFocus }: {
+  label: string; children: ReactNode; onClose: () => void; fullPage?: boolean; open?: boolean; inert?: boolean; returnFocus?: Element | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!open) return;
-    const trigger = document.activeElement;
+    const trigger = returnFocus ?? document.activeElement;
     return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true }); };
-  }, [open]);
+  }, [open, returnFocus]);
   useLayoutEffect(() => {
     if (open) (ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? ref.current)?.focus({ preventScroll: true });
   }, [open, fullPage]);
-  return <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} hidden={!open}
+  return <div ref={ref} role="dialog" aria-modal={inert ? undefined : true} aria-label={label} tabIndex={-1} hidden={!open} inert={inert}
     className={fullPage ? 'yue-dialog yue-dialog-page' : 'yue-dialog yue-dialog-drawer'}
     onKeyDown={event => {
       if (event.key === 'Escape') {

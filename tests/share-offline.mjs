@@ -36,18 +36,25 @@ test('the standalone HTML works offline and restores a simulated order after ref
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   const shell = page.locator('.demo-shell');
   assert.equal(await shell.evaluate(node => getComputedStyle(node).position), 'relative');
-  assert.ok(await page.getByRole('region', { name: '今日经营简报' }).isVisible());
+  assert.ok(await page.getByRole('region', { name: '首页', exact: true }).isVisible());
 
   const mobileNav = page.getByRole('navigation', { name: '门店主导航', exact: true });
   const click = (parent, name) => parent.getByRole('button', { name, exact: true }).click();
-  const today = page.getByRole('region', { name: '今日经营简报' });
+  const today = page.getByRole('region', { name: '首页', exact: true });
   const water = today.locator('[data-sku="SKU-001"][data-type="replenish"]');
   const incoming = page.locator('.fact-row[data-sku="SKU-001"] [data-fact="incoming"]');
   assert.match(await water.textContent(), /3 箱.*¥108/);
-  await click(water, '加入进货清单');
-  const bag = page.getByRole('dialog', { name: '进货清单' });
-  await click(bag, '确认清单，去悦合集下单');
-  const platform = page.getByRole('dialog', { name: '悦合集 · 确认订单' });
+  await click(page, '问一问 AI 助手');
+  const ask = page.getByRole('dialog', { name: '问一问 AI 助手', exact: true });
+  await click(ask, '今天补什么货？');
+  assert.match(await ask.getByRole('article', { name: '问答结果' }).textContent(), /3 箱.*¥108/);
+  assert.equal(await ask.getByRole('combobox').count(), 0);
+  await click(ask, '打开日常补货单');
+  await click(page.getByRole('region', { name: '日常补货单' }), '保存并加入经营清单');
+  const bag = page.getByRole('dialog', { name: '最终经营清单', exact: true });
+  await click(bag, '确认采购，去悦合集下单');
+  const platform = page.getByRole('dialog', { name: '悦合集 · 确认订单（模拟页）', exact: true });
+  assert.equal(await platform.evaluate(node => !!node.closest('.fact-phone')), true);
   const checkout = platform.locator('[data-cart-id]');
   const cartId = await checkout.getAttribute('data-cart-id');
   assert.ok(cartId);
@@ -56,13 +63,13 @@ test('the standalone HTML works offline and restores a simulated order after ref
   await click(mobileNav, '货盘');
   assert.match(await incoming.textContent(), /^0 瓶/);
 
-  await click(page.getByLabel('待下单的进货清单'), '去悦合集下单');
+  await click(page.getByLabel('待确认的经营清单'), '查看经营清单');
   await click(bag, '去悦合集下单');
   assert.equal(await checkout.getAttribute('data-cart-id'), cartId);
   await click(platform, '提交悦合集订单（模拟）');
   assert.equal(await checkout.getAttribute('data-cart-status'), 'handed-off');
   await click(platform, '返回 AI 助手查看订单');
-  const order = page.locator('[data-order-id]').filter({ hasText: '未收 72' });
+  const order = page.locator('.order-ticket[data-order-id]').filter({ hasText: '未收 72' });
   const orderId = await order.getAttribute('data-order-id');
   assert.ok(orderId);
 
@@ -70,8 +77,8 @@ test('the standalone HTML works offline and restores a simulated order after ref
   await click(mobileNav, '货盘');
   assert.match(await incoming.textContent(), /^72 瓶/);
   await click(mobileNav, '任务');
-  await click(page, '进行中');
-  await click(page, '采购订单');
+  await click(page, '进度与订单');
+  await click(page.getByRole('region', { name: '进度与订单' }), '进行中');
   assert.equal(await order.getAttribute('data-order-id'), orderId);
 
   await page.setViewportSize({ width: 1280, height: 900 });

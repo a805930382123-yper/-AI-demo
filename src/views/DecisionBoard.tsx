@@ -10,6 +10,7 @@ import { formatSimulationTime } from '../selectors/storeFacts';
 import { HubEvidence } from './HubEvidence';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { StoreDisclosure } from './StoreDisclosure';
+import type { RequestStoreConfirmation } from './StoreDialog';
 import { storeRecommendationCopy } from './StoreToday';
 import './decision-board.css';
 
@@ -29,6 +30,40 @@ const cartState = { editing: '草稿编辑中', review: '待重新核对', confi
 const recState = { pending: '待确认', accepted: '已采纳', 'task-created': '已转任务', declined: '已拒绝', deferred: '已暂缓', expired: '已失效', superseded: '已被新版替代' };
 const purchaseSourceNames: Record<PurchaseSource, string> = { daily: '日常', holiday: '节日追加', trial: '新品试卖' };
 export const cartNeedsAction = (cart: PurchaseCart) => ['editing', 'review', 'confirmed'].includes(cart.status);
+
+export function ResumePurchaseButton({ ledger, skuId, now, execute, recommendationId }: {
+  ledger: StoreLedger; skuId: SkuId; now: number; execute: ExecuteCommand; recommendationId?: string;
+}) {
+  const pause = ledger.purchasePauses.find(row => row.skuId === skuId && row.until > now &&
+    (!recommendationId || recommendationId === row.recommendationId));
+  if (!pause) return null;
+  return <button type="button" className="button secondary small" onClick={() => execute({
+    type: 'resume-purchase', storeId: ledger.store.storeId, skuId, recommendationId: pause.recommendationId, commandId: newCommandId(),
+  })}>提前恢复进货</button>;
+}
+
+function AdviceDecision({ rec, product, execute, requestConfirmation }: {
+  rec: Recommendation; product: Product; execute: ExecuteCommand; requestConfirmation: RequestStoreConfirmation;
+}) {
+  const [reason, setReason] = useState('');
+  const [choosing, setChoosing] = useState(false);
+  const review = (choice: 'decline' | 'defer') => requestConfirmation({
+    title: choice === 'decline' ? '确认拒绝建议' : '确认暂缓建议',
+    detail: choice === 'decline' ? `拒绝「${product.name}」的这条经营建议？可在经营记录中重新关注。` :
+      `「${product.name}」的这条建议暂缓一天？`,
+    confirmLabel: choice === 'decline' ? '确认拒绝' : '确认暂缓',
+    onConfirm: () => execute({ type: 'decide-recommendation', storeId: rec.storeId, recommendationId: rec.recommendationId,
+      revision: rec.revision, choice, reason, commandId: newCommandId() }),
+  });
+  return <div className="advice-decision">
+    <button type="button" className="button subtle small" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>暂缓或拒绝</button>
+    {choosing && <>
+      <label className="r2-field">原因（选填）<input placeholder="例如：店内还有存货" value={reason} maxLength={400} onChange={event => setReason(event.target.value)} /></label>
+      <div className="r2-tabs"><button type="button" className="button secondary small" onClick={() => review('defer')}>暂缓一天</button>
+        <button type="button" className="button secondary small" onClick={() => review('decline')}>拒绝建议</button></div>
+    </>}
+  </div>;
+}
 
 function Quote({ line, product, timeline = false }: { line: PurchaseCalculation; product: Product; timeline?: boolean }) {
   return <>
@@ -61,15 +96,13 @@ export function ForecastTimeline({ line }: { line: PurchaseCalculation }) {
   </details>;
 }
 
-function RecommendationCard({ rec, product, execute, queued, onVerify, sales }: {
+function RecommendationCard({ rec, product, execute, queued, onVerify, sales, requestConfirmation }: {
   rec: Recommendation; product: Product; execute?: ExecuteCommand; queued: boolean; onVerify?: (skuId: SkuId) => void;
-  sales: Map<string, SalesRecord>;
+  sales: Map<string, SalesRecord>; requestConfirmation?: RequestStoreConfirmation;
 }) {
-  const [reason, setReason] = useState('');
-  const [choosing, setChoosing] = useState(false);
   const { purchase } = rec;
-  const decide = (choice: 'accept' | 'decline' | 'defer') => execute?.({
-    type: 'decide-recommendation', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision, choice, reason,
+  const accept = () => execute?.({
+    type: 'decide-recommendation', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision, choice: 'accept',
     commandId: newCommandId(),
   });
   const title = <>
@@ -92,17 +125,16 @@ function RecommendationCard({ rec, product, execute, queued, onVerify, sales }: 
       {execute && <>
         <div className="r2-tabs">
           {rec.type === 'verify' && onVerify && <button className="button primary small" onClick={() => onVerify(rec.skuId)}>核验此商品</button>}
-          {!purchase && rec.type !== 'verify' && <button className="button primary small" onClick={() => decide('accept')}>{rec.type === 'pause' ? '确认暂停 14 天' : '采纳建议'}</button>}
+          {!purchase && rec.type !== 'verify' && <button className="button primary small" onClick={() => {
+            if (rec.type === 'pause') requestConfirmation?.({ title: '确认暂停进货', detail: `暂停「${product.name}」进货 ${rec.payload.pauseDays} 天？`,
+              confirmLabel: '确认暂停', onConfirm: accept });
+            else accept();
+          }}>{rec.type === 'pause' ? `暂停进货 ${rec.payload.pauseDays} 天` : '采纳建议'}</button>}
           {!purchase && <button className="button secondary small" disabled={queued} onClick={() => execute({
             type: 'queue-arrangement', storeId: rec.storeId, recommendationId: rec.recommendationId, revision: rec.revision, commandId: newCommandId(),
           })}>{queued ? '已加入经营清单' : '加入店内安排'}</button>}
-          <button className="button subtle small" onClick={() => setChoosing(!choosing)}>暂缓或拒绝</button>
         </div>
-        {choosing && <>
-          <label className="r2-field">原因（选填）<input placeholder="例如：店内还有存货" value={reason} onChange={event => setReason(event.target.value)} /></label>
-          <div className="r2-tabs"><button className="button secondary small" onClick={() => decide('defer')}>暂缓一天</button>
-            <button className="button secondary small" onClick={() => decide('decline')}>拒绝建议</button></div>
-        </>}
+        {requestConfirmation && <AdviceDecision rec={rec} product={product} execute={execute} requestConfirmation={requestConfirmation} />}
       </>}
     </div>
   </>;
@@ -111,11 +143,11 @@ function RecommendationCard({ rec, product, execute, queued, onVerify, sales }: 
 }
 
 export default function DecisionBoard({ ledger, products, now, execute, onVerify, initialSection = 'replenish', onCheckout, onBag, seasonalForecasts,
-  drafts = {}, onDrafts, notice }: {
+  drafts = {}, onDrafts, notice, requestConfirmation }: {
   ledger: StoreLedger; products: Product[]; now: number;
   execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; initialSection?: DecisionSection;
   onCheckout?: (cartId: string) => void; onBag?: () => void; seasonalForecasts: BusinessState['seasonalForecasts'];
-  drafts?: PurchaseDrafts; onDrafts?: (drafts: PurchaseDrafts) => void; notice?: string;
+  drafts?: PurchaseDrafts; onDrafts?: (drafts: PurchaseDrafts) => void; notice?: string; requestConfirmation?: RequestStoreConfirmation;
 }) {
   const [section, setSection] = useState<DecisionSection>(initialSection);
   const owner = execute !== undefined;
@@ -132,14 +164,14 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
     </div></>}
     {(section !== 'holiday' || !owner) && <div className="fact-overview"><h3>{labels[section]}</h3></div>}
     {source && execute && onDrafts && <PurchaseList source={source} ledger={ledger} products={products} recommendations={recommendations} now={now}
-      seasonalForecasts={seasonalForecasts} execute={execute} drafts={drafts} onDrafts={onDrafts} onBag={onBag} notice={notice} />}
+      seasonalForecasts={seasonalForecasts} execute={execute} drafts={drafts} onDrafts={onDrafts} onBag={onBag} notice={notice} requestConfirmation={requestConfirmation} />}
     {section !== 'cart' && !(source && owner) && !recommendations.length && <p className="fact-empty">当前没有待确认建议。</p>}
     {recommendations.filter(rec => !owner || !source || rec.type === 'estimate' || !rec.purchase).map(rec =>
       <RecommendationCard rec={rec} product={products.find(product => product.skuId === rec.skuId)!}
         key={rec.recommendationId} queued={!!ledger.arrangements?.some(row => row.recommendationId === rec.recommendationId)}
-        execute={execute} onVerify={onVerify} sales={sales} />)}
+        execute={execute} onVerify={onVerify} sales={sales} requestConfirmation={requestConfirmation} />)}
     {section === 'replenish' && owner && <PurchaseFeedback ledger={ledger} products={products} now={now} execute={execute} />}
-    {section === 'cart' && <CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} />}
+    {section === 'cart' && <CartPanel ledger={ledger} products={products} execute={execute} onCheckout={onCheckout} requestConfirmation={requestConfirmation} />}
     {!owner && ledger.recommendations.some(row => row.status !== 'pending') && <details className="r3-history">
       <summary>建议决策与版本记录</summary>
       {[...ledger.recommendations].reverse().filter(row => row.status !== 'pending').map(rec => <div className="r3-record" key={rec.recommendationId}>
@@ -155,10 +187,10 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
 const weatherIcons = { normal: CloudSun, hot: Sun, rain: CloudRain };
 const shortDate = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
 
-function PurchaseList({ source, ledger, products, recommendations, now, seasonalForecasts, execute, drafts, onDrafts, onBag, notice }: {
+function PurchaseList({ source, ledger, products, recommendations, now, seasonalForecasts, execute, drafts, onDrafts, onBag, notice, requestConfirmation }: {
   source: PurchaseSource; ledger: StoreLedger; products: Product[]; recommendations: Recommendation[]; now: number;
   seasonalForecasts: BusinessState['seasonalForecasts']; execute: ExecuteCommand; drafts: PurchaseDrafts;
-  onDrafts: (drafts: PurchaseDrafts) => void; onBag?: () => void; notice?: string;
+  onDrafts: (drafts: PurchaseDrafts) => void; onBag?: () => void; notice?: string; requestConfirmation?: RequestStoreConfirmation;
 }) {
   const { storeId } = ledger.store;
   const today = simulationDay(now);
@@ -318,6 +350,7 @@ function PurchaseList({ source, ledger, products, recommendations, now, seasonal
             {budgetPlan.find(row => row.recommendation.skuId === rec.skuId)?.packs === packs ? '超出预算暂缓' : '暂缓'} {deferredPacks} 箱
           </p>}
           {forTrial && <p>{storeRecommendationCopy(rec, product)}</p>}
+          {requestConfirmation && <AdviceDecision rec={rec} product={product} execute={execute} requestConfirmation={requestConfirmation} />}
         </article>;
       })}
       {!!rows.length && <div className="daily-checkout"><strong>本单 {currency(total)}</strong>
@@ -328,14 +361,15 @@ function PurchaseList({ source, ledger, products, recommendations, now, seasonal
   </section>;
 }
 
-export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = false, onFailure, overBudget = false, holidayName }: {
+export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = false, onFailure, overBudget = false, holidayName, requestConfirmation }: {
   ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand; onCheckout?: (cartId: string) => void; activeOnly?: boolean; onFailure?: () => void;
-  overBudget?: boolean; holidayName?: string;
+  overBudget?: boolean; holidayName?: string; requestConfirmation?: RequestStoreConfirmation;
 }) {
   const carts = activeOnly ? ledger.carts.filter(cartNeedsAction) : ledger.carts;
   return <section aria-label="采购清单">
     {!carts.length && <p className="fact-empty">暂无待下单的商品。从经营建议加入商品后可核对数量和金额。</p>}
     {[...carts].reverse().map(cart => {
+      const budgetBlocked = overBudget && cart.lines.some(line => !line.trial && line.orderPacks > 0);
       const submit = (type: 'confirm-cart' | 'cancel-cart') => execute?.({
         type, storeId: ledger.store.storeId, cartId: cart.cartId, version: cart.version,
         commandId: newCommandId(),
@@ -368,10 +402,17 @@ export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = 
           </div>;
         })}
         {execute && <div className="r2-tabs">
-          {cart.status === 'editing' && onCheckout && <button className="button primary small" disabled={overBudget || !!cart.blockers.length || !cart.quotedPriceCents}
+          {cart.status === 'editing' && onCheckout && <button className="button primary small" disabled={budgetBlocked || !!cart.blockers.length || !cart.quotedPriceCents}
             onClick={() => { if (submit('confirm-cart')) onCheckout(cart.cartId); else onFailure?.(); }}>确认采购，去悦合集下单</button>}
-          {cart.status === 'confirmed' && onCheckout && <button className="button primary small" disabled={overBudget} onClick={() => onCheckout(cart.cartId)}>去悦合集下单</button>}
-          {cartNeedsAction(cart) && <button className="button subtle small" onClick={() => { if (!submit('cancel-cart')) onFailure?.(); }}>取消这份清单</button>}
+          {cart.status === 'confirmed' && onCheckout && <button className="button primary small" disabled={budgetBlocked} onClick={() => onCheckout(cart.cartId)}>去悦合集下单</button>}
+          {cartNeedsAction(cart) && requestConfirmation && <button className="button subtle small" onClick={() => requestConfirmation({
+            title: '取消经营清单', detail: '取消后会释放这份清单的待下单预留。可以回到各子清单重新整理。',
+            confirmLabel: '确认取消', cancelLabel: '保留清单', onConfirm: () => {
+              const cancelled = submit('cancel-cart');
+              if (!cancelled) onFailure?.();
+              return cancelled;
+            },
+          })}>取消这份清单</button>}
         </div>}
         {cartNeedsAction(cart) && <p>这份清单将在悦合集提交后计入在途。</p>}
         {cart.status === 'handed-off' && ledger.orders.filter(row => row.cartId === cart.cartId).map(order =>

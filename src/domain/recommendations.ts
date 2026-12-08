@@ -8,7 +8,8 @@ const ruleVersion = 'retail-rules-3.1';
 
 type Candidate = Omit<Recommendation, 'recommendationId' | 'status' | 'revision' | 'supersedes' | 'decision'>;
 
-export function refreshRecommendations(ledger: StoreLedger, state: Pick<BusinessState, 'clock' | 'products' | 'peerSamples' | 'resources' | 'seasonalForecasts'>): StoreLedger {
+export function refreshRecommendations(ledger: StoreLedger, state: Pick<BusinessState, 'clock' | 'products' | 'peerSamples' | 'resources' | 'seasonalForecasts'>,
+  restoredRecommendationId?: string): StoreLedger {
   const now = state.clock.now;
   const { firstDay, today } = historicalWindow(now);
   const upcomingHoliday = resolveUpcomingHoliday(now);
@@ -153,7 +154,8 @@ export function refreshRecommendations(ledger: StoreLedger, state: Pick<Business
     if (previous?.status === 'pending' && previous.validUntil > now && comparable(previous) === comparable(candidate)) continue;
     if (previous?.status === 'task-created' && comparable(previous) === comparable(candidate) && ledger.tasks.some(task =>
       task.linkedRecommendationIds.includes(previous.recommendationId) && task.status !== 'cancelled')) continue;
-    if ((previous?.status === 'declined' || previous?.status === 'deferred') && (previous.decision?.until ?? 0) > now) continue;
+    if ((previous?.status === 'declined' || previous?.status === 'deferred') && (previous.decision?.until ?? 0) > now &&
+      previous.recommendationId !== restoredRecommendationId) continue;
     if (previous?.status === 'pending') recommendations[recommendations.indexOf(previous)] = {
       ...previous, status: previous.validUntil <= now ? 'expired' : 'superseded',
     };

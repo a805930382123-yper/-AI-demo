@@ -92,6 +92,11 @@ function savedSourcePacks(cart: PurchaseCart): NonNullable<PurchaseCart['sourceO
   return sources;
 }
 
+export function canRestoreRecommendation(rec: Recommendation, now: number, ledger: StoreLedger) {
+  return (rec.status === 'declined' || rec.status === 'deferred') && rec.validUntil > now && !rec.payload.planId &&
+    !ledger.recommendations.some(row => row.subjectKey === rec.subjectKey && row.revision > rec.revision);
+}
+
 export function changeDecision(ledger: StoreLedger, state: BusinessState, command: DecisionCommand, eventId: string): DecisionResult {
   const now = state.clock.now;
   const storeId = ledger.store.storeId;
@@ -112,6 +117,25 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
     const { budgetCents } = command;
     if (budgetCents !== null && (!Number.isSafeInteger(budgetCents) || budgetCents < 0)) return { reason: '采购预算需为非负金额。' };
     return result({ ...ledger, roundBudget: budgetCents === null ? undefined : { day: simulationDay(now), budgetCents } });
+  }
+
+  if (command.type === 'resume-purchase') {
+    const pause = ledger.purchasePauses.find(row => row.skuId === command.skuId && row.recommendationId === command.recommendationId && row.until > now);
+    if (!pause) return { reason: '本商品没有可提前恢复的暂停进货安排。' };
+    const cancelled = ledger.tasks.filter(task => task.type === 'pause-review' && task.dueAt > now &&
+      (task.status === 'pending' || task.status === 'working') && task.linkedRecommendationIds.includes(pause.recommendationId));
+    return result({ ...ledger, purchasePauses: ledger.purchasePauses.filter(row => row !== pause),
+      tasks: ledger.tasks.map(task => cancelled.includes(task) ? { ...task, status: 'cancelled', resultRefs: [...task.resultRefs, eventId] } : task),
+    }, [pause.recommendationId, ...cancelled.map(row => row.taskId)]);
+  }
+
+  if (command.type === 'restore-recommendation') {
+    const rec = ledger.recommendations.find(row => row.recommendationId === command.recommendationId && row.revision === command.revision);
+    if (!rec || !canRestoreRecommendation(rec, now, ledger)) return { reason: '该建议已更新或到期。' };
+    const next = refreshRecommendations(ledger, state, rec.recommendationId);
+    const restored = next.recommendations.find(row => row.supersedes === rec.recommendationId && row.status === 'pending');
+    if (!restored) return { reason: '当前经营情况已变化，该建议已无需处理。' };
+    return result(next, [rec.recommendationId, restored.recommendationId]);
   }
 
   if (command.type === 'save-purchase-list') {

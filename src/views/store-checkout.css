@@ -49,3 +49,10 @@
 .final-arrangements { margin-top: 16px; }
 .final-arrangements article { display: grid; gap: 3px; margin-block: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-card); font-size: 13px; }
 .final-arrangements article small { color: var(--muted); }
+
+.yue-confirmation { display: grid; gap: 10px; padding-top: 14px; }
+.yue-confirmation p { font-size: 14px; line-height: 1.55; }
+.yue-confirmation .r2-tabs { justify-content: flex-end; margin: 0; }
+.activity-reason-tags { flex-wrap: wrap; justify-content: flex-start; background: var(--bg-card); }
+.activity-reason-tags button { min-height: 30px; padding-inline: 8px; font-size: 11px; }
+.activity-reason-tags button[aria-pressed='true'] { color: var(--brand-red-deep); background: var(--brand-tint); }

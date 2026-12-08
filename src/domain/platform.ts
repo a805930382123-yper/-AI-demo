@@ -4,7 +4,7 @@ import { changeDecision } from './decisionCommands.ts';
 import type { PlatformCommand } from './events';
 import { coordinatePurchase, dateAfter } from './purchasePlanning.ts';
 import { trialInputs } from './trialContext.ts';
-import type { PlatformMatch, PlatformPlan, PlatformResource, Recommendation, StoreLedger, Task } from './types';
+import type { PlatformMatch, PlatformPlan, PlatformResource, Recommendation, StoreId, StoreLedger, Task } from './types';
 
 export function latestResourcePlan(plans: PlatformPlan[], resourceId: string) {
   // When replay restores older duplicates, keep an already published family ahead of unused drafts.
@@ -53,6 +53,23 @@ export function matchResource(state: BusinessState, resource: PlatformResource):
   });
 }
 
+export function canReconsiderPlatformPlan(state: BusinessState, plan: Pick<PlatformPlan, 'planId' | 'revision' | 'resourceId'>, storeId: StoreId) {
+  const current = latestResourcePlan(state.plans, plan.resourceId);
+  const today = simulationDay(state.clock.now);
+  if (!current || current.planId !== plan.planId || current.revision !== plan.revision || current.status !== 'published' ||
+    today < current.start || today > current.end || !current.responses.some(row => row.storeId === storeId && row.status === 'declined')) return false;
+  const ledger = state.stores.find(row => row.store.storeId === storeId);
+  const resource = state.resources.find(row => row.resourceId === plan.resourceId);
+  if (!ledger || !resource || !matchResource(state, resource).some(row => row.storeId === storeId && row.status === 'eligible')) return false;
+  const ordered = ledger.orders.some(order => order.lines.some(line =>
+    (line.planId === current.planId && line.planRevision === current.revision) ||
+    (line.trial && current.skuIds.includes(line.skuId) && order.status !== 'cancelled' && line.units > line.cancelledUnits)));
+  const started = ledger.tasks.some(task => ['working', 'completed'].includes(task.status) &&
+    ((task.payload.planId === current.planId && task.payload.planRevision === current.revision) ||
+      (task.type === 'trial' && current.skuIds.some(skuId => skuId === task.payload.skuId))));
+  return !ordered && !started;
+}
+
 export function changePlatform(state: BusinessState, command: PlatformCommand, eventId: string, restoreHistory = false):
   { reason: string } | { state: BusinessState; plan: PlatformPlan; entityRefs: string[] } {
   const now = state.clock.now;
@@ -98,11 +115,18 @@ export function changePlatform(state: BusinessState, command: PlatformCommand, e
     return { reason: '本店暂无可响应的该版本计划。' };
   }
   const respond = (status: typeof response.status, reason?: string) => ({ ...current, responses: current.responses.map(row => row === response ?
-    { ...row, status, reason, occurredAt: now, eventId, viewedEventId: status === 'viewed' ? eventId : row.viewedEventId } : row) });
+    { ...row, status, reason, occurredAt: now, eventId, viewedEventId: row.viewedEventId ?? (status === 'viewed' ? eventId : undefined) } : row) });
   if (command.action === 'view') return response.status === 'unseen' ? save(respond('viewed')) : { reason: '本版本已查看。' };
-  if (response.status !== 'viewed') return { reason: '请先查看计划，每个门店每版仅能响应一次。' };
   const reason = command.reason?.trim();
   if (reason && reason.length > 400) return { reason: '拒绝原因最多 400 字。' };
+  if (command.action === 'note-decline-reason') {
+    if (response.status !== 'declined' || response.reason || !reason) return { reason: '仅可为未填写原因的已拒绝活动补充反馈。' };
+    return save({ ...current, responses: current.responses.map(row => row === response ? { ...row, reason } : row) });
+  }
+  if (command.action === 'reconsider') {
+    return canReconsiderPlatformPlan(state, current, command.storeId) ? save(respond('viewed')) : { reason: '该活动当前无法重新考虑。' };
+  }
+  if (response.status !== 'viewed') return { reason: '请先查看计划，并在待决定状态下响应。' };
   if (command.action === 'decline') return save(respond('declined', reason));
 
   const match = matchResource(state, resource).find(row => row.storeId === command.storeId)!;

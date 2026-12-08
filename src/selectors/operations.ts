@@ -1,6 +1,6 @@
 import type { BusinessState } from '../domain/businessState';
 import { simulationDay } from '../domain/dates.ts';
-import { latestResourcePlan } from '../domain/platform.ts';
+import { canReconsiderPlatformPlan, latestResourcePlan } from '../domain/platform.ts';
 import type { PlatformMatch, PlatformPlan, PlatformResource, PurchaseLine, StoreLedger } from '../domain/types';
 
 export function platformStorePlans(state: BusinessState, ledger: StoreLedger) {
@@ -11,7 +11,8 @@ export function platformStorePlans(state: BusinessState, ledger: StoreLedger) {
     const current = latestResourcePlan(state.plans, resourceId);
     if (current?.planId !== planId && response?.status === 'unseen') return [];
     return response ? [{ plan: { planId, revision, resourceId, start, end, status }, response,
-      open: plan === current && status === 'published' && simulationDay(state.clock.now) <= end }] : [];
+      open: plan === current && status === 'published' && simulationDay(state.clock.now) <= end,
+      canReconsider: response.status === 'declined' && canReconsiderPlatformPlan(state, plan, ledger.store.storeId) }] : [];
   });
 }
 
@@ -38,6 +39,7 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
   const viewed = responses.filter(row => row.viewedEventId).length;
   const accepted = responses.filter(row => row.status === 'accepted').length;
   const declined = responses.filter(row => row.status === 'declined').length;
+  const pendingDecision = responses.filter(row => row.status === 'viewed').length;
   const isLinked = (line: PurchaseLine) => line.planId === plan.planId && line.planRevision === plan.revision;
   const details = ledgers.filter(ledger => responses.some(response => response.storeId === ledger.store.storeId)).map(ledger => {
     const canSeePurchase = ledger.store.authorization.includes('purchase');
@@ -52,7 +54,7 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
       receivedCents: settled.reduce((sum, row) => sum + Math.round(row.packPriceCents * row.receivedUnits / row.packSize), 0),
     };
   });
-  return { eligible: matches.length, reached: responses.length, viewed, accepted, declined,
+  return { eligible: matches.length, reached: responses.length, viewed, accepted, declined, pendingDecision,
     started: details.filter(row => row.tasks.some(task => task.status === 'working' || task.status === 'completed')).length,
     reviewed: details.filter(row => row.evaluations.some(evaluation => evaluation.status === 'evaluated')).length,
     acceptanceRate: viewed ? accepted / viewed : null, details, responses,
