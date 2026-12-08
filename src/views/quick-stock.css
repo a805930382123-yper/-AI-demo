@@ -11,4 +11,5 @@
 .quick-result p { font-size: 13px; }
 .quick-stepper { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .quick-stepper .quantity { display: flex; align-items: center; gap: 2px; }
-.quick-stepper .quantity button, .quick-stepper .quantity input { width: 31px; min-height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px; text-align: center; }
+.quick-stepper .quantity button, .quick-stepper .quantity input { width: 31px; min-height: 34px; }
+.quick-stepper .quantity button { border: 1px solid var(--line); border-radius: 5px; }

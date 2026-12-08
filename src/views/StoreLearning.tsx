@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Calculator, ChevronRight, ClipboardList, Database, ScanSearch, Shapes } from 'lucide-react';
+import { Quantity } from '../Quantity';
 import type { BusinessState } from '../domain/businessState';
 import type { BusinessEvent } from '../domain/events';
 import { trialEvaluation } from '../domain/learning';
@@ -12,6 +13,7 @@ import { ForecastTimeline } from './DecisionBoard';
 import { HubEvidence } from './HubEvidence';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { money, operationsId } from './OperationsWorkbench';
+import StoreDialog from './StoreDialog';
 import { StoreDisclosure } from './StoreDisclosure';
 import type { ExecuteBatch } from './StoreQuickStock';
 import './store-learning.css';
@@ -20,10 +22,10 @@ import './hub-trace.css';
 const permissions: Record<AuthorizationScope, string> = { operations: '运营活动与复盘', ledger: '经营货盘与诊断', purchase: '采购与收货', onboarding: '门店建档状态' };
 const memoryState = { candidate: '待明确确认', active: '已生效', corrected: '历史版本', withdrawn: '已撤回', expired: '已失效' };
 
-export function StoreCampaigns({ state, ledger, execute, executeBatch, onPurchase }: {
-  state: BusinessState; ledger: StoreLedger; execute: ExecuteCommand; executeBatch: ExecuteBatch; onPurchase: () => void;
+export function StoreCampaigns({ state, ledger, execute, onPurchase, plans }: {
+  state: BusinessState; ledger: StoreLedger; execute: ExecuteCommand; onPurchase: () => void;
+  plans: ReturnType<typeof platformStorePlans>;
 }) {
-  const plans = platformStorePlans(state, ledger);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   return <section aria-label="门店活动">
     <div className="fact-overview"><h2>门店活动</h2></div>
@@ -40,7 +42,7 @@ export function StoreCampaigns({ state, ledger, execute, executeBatch, onPurchas
         {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond('view')}>查看计划</button>}
         {response.status !== 'unseen' && <p>{resource.conditions}{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>}
         {response.status === 'viewed' && open && <>
-          <label className="r2-field">拒绝原因（选填）<input maxLength={400} value={reasons[key] ?? ''} onChange={event => setReasons({ ...reasons, [key]: event.target.value })} /></label>
+          <label className="r2-field">拒绝原因（选填）<input maxLength={400} placeholder="例如：货架空间不足" value={reasons[key] ?? ''} onChange={event => setReasons({ ...reasons, [key]: event.target.value })} /></label>
           <div className="r2-tabs"><button className="button primary small" onClick={() => respond('accept')}>采纳此计划</button>
             <button className="button secondary small" onClick={() => respond('decline')}>拒绝此计划</button></div>
         </>}
@@ -48,7 +50,6 @@ export function StoreCampaigns({ state, ledger, execute, executeBatch, onPurchas
         {response.status === 'declined' && <p>已拒绝{response.reason && ` · ${response.reason}`}</p>}
       </article>;
     })}
-    <TrialReviews ledger={ledger} state={state} execute={execute} executeBatch={executeBatch} />
   </section>;
 }
 
@@ -107,80 +108,125 @@ export function TrialReviews({ state, ledger, execute, executeBatch, tasks = led
   </section>;
 }
 
-export function StorePreferences({ state, ledger, execute }: { state: BusinessState; ledger: StoreLedger; execute?: ExecuteCommand }) {
-  const { storeId } = ledger.store;
-  const [max, setMax] = useState('1');
-  const [basis, setBasis] = useState('');
-  const [demandSku, setDemandSku] = useState<SkuId>('SKU-009');
-  const [capacity, setCapacity] = useState('30');
-  const [budget, setBudget] = useState('150');
-  const [regularBudget, setRegularBudget] = useState(ledger.store.constraints.purchaseBudgetCents === null ? '' :
-    String(ledger.store.constraints.purchaseBudgetCents / 100));
-  const [edit, setEdit] = useState<{ memoryId: string; value: string }>();
-  const trialProducts = state.products.filter(product => state.resources.some(resource => resource.initialPacks && resource.skuIds.includes(product.skuId)));
-  const change = (memory: Memory, action: 'confirm' | 'correct' | 'withdraw', maxPacks?: number) => execute?.({ type: 'change-trial-memory', storeId,
-    memoryId: memory.memoryId, version: memory.version, action, maxPacks, commandId: operationsId() });
-  return <section aria-label="门店记忆与授权">
-    <h3 className="store-section-title">首次试卖约束</h3>
-    {!ledger.memories.length && <p className="fact-empty">暂无门店记忆。</p>}
-    {[...ledger.memories].reverse().map(row => <StoreDisclosure className="r4-panel" key={`${row.memoryId}/${row.version}`} data-memory-status={row.status} data-memory-id={row.memoryId}
-      defaultOpen={!!execute && row.status === 'active'}
-      title={<><strong>首次试卖最多 {row.value} 箱{!execute && ` · v${row.version}`}</strong><span className="store-tag">{memoryState[row.status]}</span></>}>
-      {!execute && <p>{row.memoryId} · {row.scope}</p>}
-      {row.confirmedAt !== undefined && <p>确认时间 {formatSimulationTime(row.confirmedAt)}</p>}
-      {!execute && <small>{row.sourceRefs.join(' · ')}</small>}
-      {execute && <div className="r2-tabs">
-        {row.status === 'candidate' && <button className="button primary small" onClick={() => change(row, 'confirm')}>确认长期约束</button>}
-        {row.status === 'active' && <button className="button secondary small" onClick={() => setEdit({ memoryId: row.memoryId, value: String(row.value) })}>纠正箱数</button>}
-        {['active', 'candidate'].includes(row.status) && <button className="button subtle small" onClick={() => change(row, 'withdraw')}>撤回记忆</button>}
-      </div>}
-      {execute && row.status === 'active' && edit?.memoryId === row.memoryId && <>
-        <label className="r2-field">纠正后的箱数<input type="number" min="0" max="9999" step="1" value={edit.value} onChange={event => setEdit({ ...edit, value: event.target.value })} /></label>
-        <button className="button primary small" disabled={!edit.value || !Number.isSafeInteger(Number(edit.value)) || Number(edit.value) < 0 || Number(edit.value) > 9999} onClick={() => {
-          if (change(row, 'correct', Number(edit.value))) setEdit(undefined);
-        }}>确认纠正</button>
-      </>}
-    </StoreDisclosure>)}
-    {execute && <div className="r4-panel">
-      <label className="r2-field">新品首次试卖上限（箱）<input type="number" min="0" step="1" value={max} onChange={event => setMax(event.target.value)} /></label>
-      <label className="r2-field">关联复盘（选填）<select value={basis} onChange={event => setBasis(event.target.value)}>
-        <option value="">店主直接提出</option>{ledger.evaluations.map(row => {
-          const task = ledger.tasks.find(task => task.taskId === row.taskId);
-          const product = state.products.find(product => product.skuId === task?.payload.skuId);
-          return <option key={row.evaluationId} value={row.evaluationId}>{product?.name ?? '试卖'} · {formatSimulationTime(row.observationWindow.endsAt)}</option>;
-        })}
-      </select></label>
-      <button className="button secondary small" disabled={!max || !Number.isSafeInteger(Number(max)) || Number(max) < 0} onClick={() =>
-        execute({ type: 'propose-trial-memory', storeId, maxPacks: Number(max), evaluationId: basis || undefined, commandId: operationsId() })}>新增候选记忆</button>
-    </div>}
-    <h3 className="store-section-title">商品需求与试卖空间</h3>
-    {ledger.demandSignals.filter(row => row.skuId).map(row => <p key={row.signalId} data-signal-id={row.signalId}>{state.products.find(product => product.skuId === row.skuId)?.name} · 已确认需求{!execute && ` · ${row.signalId}`}</p>)}
-    {execute && <div className="r4-panel">
-      <label className="r2-field">顾客需求商品<select value={demandSku} onChange={event => setDemandSku(trialProducts.find(row => row.skuId === event.target.value)!.skuId)}>
-        {trialProducts.map(row => <option key={row.skuId} value={row.skuId}>{row.name}</option>)}
-      </select></label>
-      <label className="r2-field">独立预留空间（瓶）<input type="number" min="0" step="1" value={capacity} onChange={event => setCapacity(event.target.value)} /></label>
-      <label className="r2-field">单次试卖预算（元）<input type="number" min="0" step="0.01" value={budget} onChange={event => setBudget(event.target.value)} /></label>
-      <button className="button primary small" disabled={!capacity || !budget} onClick={() => execute({ type: 'record-trial-demand', storeId, skuId: demandSku,
-        capacity: Number(capacity), budgetCents: Math.round(Number(budget) * 100), commandId: operationsId() })}>确认顾客需求和约束</button>
-    </div>}
-    {execute && <div className="r4-panel">
-      <label className="r2-field">日常采购预算（元）<input inputMode="decimal" value={regularBudget} placeholder="待确认"
-        onChange={event => { if (/^\d{0,6}(\.\d{0,2})?$/.test(event.target.value)) setRegularBudget(event.target.value); }} /></label>
-      <button className="button secondary small" onClick={() => execute({ type: 'set-forecast-settings', storeId, weather: ledger.weather,
-        purchaseBudgetCents: regularBudget === '' ? null : Math.round(Number(regularBudget) * 100), commandId: operationsId() })}>保存日常采购预算</button>
-    </div>}
-    <h3 className="store-section-title">彩华模拟授权</h3>
-    {Object.entries(permissions).map(([id, name]) => {
-      const scope = id as AuthorizationScope;
-      const checked = ledger.store.authorization.includes(scope);
-      return <label className="r2-check" key={id}><input type="checkbox" checked={checked} disabled={!execute} onChange={event => execute?.({
-        type: 'set-authorization', storeId, scopes: event.target.checked ? [...ledger.store.authorization, scope] : ledger.store.authorization.filter(value => value !== scope),
+const habitLabels = { purchase: '平时进货预算', coverage: '一般备几天的货', limit: '新品第一次进多少', trial: '新品试卖预算' } as const;
+type Habit = keyof typeof habitLabels;
+
+export function StorePreferences({ state, ledger, execute, executeBatch }: {
+  state: BusinessState; ledger: StoreLedger; execute: ExecuteCommand; executeBatch: ExecuteBatch;
+}) {
+  const { storeId, constraints } = ledger.store;
+  const memory = ledger.memories.find(row => row.status === 'active' && row.scope === 'first_trial' && row.key === 'max_packs' &&
+    (row.expiresAt === undefined || row.expiresAt > state.clock.now));
+  const [active, setActive] = useState<Habit>();
+  const [drafts, setDrafts] = useState<Partial<Record<Habit, string>>>({});
+  const [limitEnabled, setLimitEnabled] = useState(Boolean(memory));
+  const [demandSku, setDemandSku] = useState<SkuId | ''>('');
+  const [capacity, setCapacity] = useState('');
+  const [budget, setBudget] = useState('');
+  const demandSignals = ledger.demandSignals.filter(row => row.skuId && row.confirmed);
+  const trialProducts = state.products.filter(product => state.resources.some(resource => resource.initialPacks && resource.skuIds.includes(product.skuId)) &&
+    !demandSignals.some(signal => signal.skuId === product.skuId));
+  const startValues = { purchase: constraints.purchaseBudgetCents == null ? '' : String(constraints.purchaseBudgetCents / 100),
+    coverage: String(constraints.coverageDays ?? 3), limit: String(memory?.value ?? 1),
+    trial: constraints.trialBudgetCents == null ? '' : String(constraints.trialBudgetCents / 100) };
+  const habitValues = { purchase: constraints.purchaseBudgetCents == null ? '未设置' : money(constraints.purchaseBudgetCents) + '/次',
+    coverage: String(constraints.coverageDays ?? 3) + ' 天', limit: memory ? '最多 ' + String(memory.value) + ' 箱' : '未开启',
+    trial: constraints.trialBudgetCents == null ? '未设置' : money(constraints.trialBudgetCents) + '/次' };
+  const draft = active ? drafts[active] ?? startValues[active] : '';
+  const changeDraft = (value: string) => { if (active) setDrafts({ ...drafts, [active]: value }); };
+  const withdraw = () => !memory || execute({ type: 'change-trial-memory', storeId, memoryId: memory.memoryId,
+    version: memory.version, action: 'withdraw', commandId: operationsId() });
+  const save = () => {
+    const result = active === 'limit' ? !limitEnabled ? withdraw() :
+      memory ? Number(draft) === memory.value || execute({
+        type: 'change-trial-memory', storeId, memoryId: memory.memoryId, version: memory.version,
+        action: 'correct', maxPacks: Number(draft), commandId: operationsId(),
+      }) : executeBatch([
+        { type: 'propose-trial-memory', storeId, maxPacks: Number(draft), commandId: operationsId() },
+        updated => {
+          const candidate = updated.stores.find(row => row.store.storeId === storeId)!.memories.at(-1)!;
+          return { type: 'change-trial-memory', storeId, memoryId: candidate.memoryId, version: candidate.version, action: 'confirm', commandId: operationsId() };
+        },
+      ]) : execute({
+        type: 'set-forecast-settings', storeId, weather: ledger.weather,
+        purchaseBudgetCents: active === 'purchase' ? draft === '' ? null : Math.round(Number(draft) * 100) : constraints.purchaseBudgetCents,
+        coverageDays: active === 'coverage' ? Number(draft) : undefined,
+        trialBudgetCents: active === 'trial' ? draft === '' ? null : Math.round(Number(draft) * 100) : undefined,
         commandId: operationsId(),
-      })} />{name}</label>;
-    })}
+      });
+    if (result && active) {
+      setDrafts({ ...drafts, [active]: undefined });
+      setActive(undefined);
+    }
+  };
+  const valid = active === 'limit' || (active === 'coverage' ? /^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= 30 :
+    /^\d{0,6}(?:\.\d{1,2})?$/.test(draft));
+  const validDemand = demandSku && /^\d+$/.test(capacity) && Number.isSafeInteger(Number(capacity)) &&
+    /^\d{1,6}(?:\.\d{1,2})?$/.test(budget);
+  return <section className="store-preferences" aria-label="经营习惯">
+    <article className="r4-panel habit-card">
+      <h2>我的经营习惯</h2>
+      {(Object.entries(habitLabels) as [Habit, string][]).map(([key, label]) =>
+        <button type="button" className="habit-row" key={key} onClick={() => setActive(key)}>
+          <span>{label}</span><strong>{habitValues[key]}</strong><ChevronRight size={16} aria-hidden="true" />
+        </button>)}
+      {memory && <div className="habit-summary" data-memory-id={memory.memoryId} data-memory-status={memory.status}>
+        <p>AI 已了解你的习惯：新品先少量试卖（最多 {memory.value} 箱），卖得好再加订。</p>
+        <div className="r2-tabs">
+          <button type="button" className="button secondary small" onClick={() => setActive('limit')}>修改</button>
+          <button type="button" className="button subtle small" onClick={() => { if (withdraw()) { setLimitEnabled(false); setDrafts({ ...drafts, limit: undefined }); } }}>不再使用</button>
+        </div>
+      </div>}
+    </article>
+    <StoreDisclosure className="r4-panel habit-card" title={<h2>想试卖什么新品</h2>}>
+      {demandSignals.map(signal => <p key={signal.signalId} data-signal-id={signal.signalId}>
+        {state.products.find(product => product.skuId === signal.skuId)?.name} · 已记下
+      </p>)}
+      {trialProducts.length > 0 && <>
+        <label className="r2-field">想试卖的商品<select value={demandSku} onChange={event => setDemandSku(trialProducts.find(row => row.skuId === event.target.value)?.skuId ?? '')}>
+          <option value="">请选择商品</option>{trialProducts.map(row => <option key={row.skuId} value={row.skuId}>{row.name}</option>)}
+        </select></label>
+        <label className="r2-field">留出货架位（瓶）<input type="number" min="0" step="1" placeholder="例如 30 瓶" value={capacity} onChange={event => setCapacity(event.target.value)} /></label>
+        <label className="r2-field">单次试卖预算（元）<input type="number" min="0" step="0.01" placeholder="例如 150 元" value={budget} onChange={event => setBudget(event.target.value)} /></label>
+        <button type="button" className="button primary small" disabled={!validDemand} onClick={() => {
+          if (demandSku && execute({ type: 'record-trial-demand', storeId, skuId: demandSku, capacity: Number(capacity),
+            budgetCents: Math.round(Number(budget) * 100), commandId: operationsId() })) {
+            setDemandSku(''); setCapacity(''); setBudget('');
+          }
+        }}>记下来，有合适货源提醒我</button>
+      </>}
+    </StoreDisclosure>
+    <article className="r4-panel habit-card">
+      <h2>分享给彩华的数据</h2>
+      <p>关闭后，彩华无法查看对应数据。</p>
+      {(Object.entries(permissions) as [AuthorizationScope, string][]).map(([scope, label]) => {
+        const checked = ledger.store.authorization.includes(scope);
+        return <label className="habit-row habit-switch" key={scope}><span>{label}</span>
+          <input type="checkbox" role="switch" checked={checked} onChange={event => execute({
+            type: 'set-authorization', storeId, scopes: event.target.checked ? [...ledger.store.authorization, scope] : ledger.store.authorization.filter(value => value !== scope),
+            commandId: operationsId(),
+          })} />
+        </label>;
+      })}
+    </article>
+    {active && <StoreDialog label={habitLabels[active]} onClose={() => setActive(undefined)}>
+      <div className="yue-drawer-body habit-edit">
+        {active === 'limit' ? <>
+          <label className="habit-row habit-switch"><span>限制首次试卖箱数</span>
+            <input type="checkbox" role="switch" checked={limitEnabled} onChange={event => setLimitEnabled(event.target.checked)} />
+          </label>
+          {limitEnabled && <Quantity item={{ name: '首次试卖上限', unit: '箱' }} label="首次试卖上限（箱）" qty={Number(draft)} minimum={0} maximum={9999}
+            update={value => changeDraft(String(value))} />}
+        </> : <label className="r2-field">{active === 'coverage' ? '备货天数（天）' : '每次预算（元）'}
+          <input inputMode={active === 'coverage' ? 'numeric' : 'decimal'} placeholder={active === 'coverage' ? '例如 3 天' : active === 'trial' ? '例如 150 元' : '例如 800 元'}
+            value={draft} onChange={event => changeDraft(event.target.value)} />
+        </label>}
+        <button type="button" className="button primary" onClick={save} disabled={!valid}>保存</button>
+      </div>
+    </StoreDialog>}
   </section>;
 }
+
 
 const modules = { overview: '运行总览', decisions: '决策与任务追溯', memory: '记忆中枢', evaluation: '效果评估' };
 const qualityLabel: Record<DataQuality, string> = { effective: '已核验', estimated: '估算', pending: '待核验', stale: '已过期', unknown: '未知' };

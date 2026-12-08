@@ -136,7 +136,7 @@ function CountForm({ ledger, products, locations, session, execute, changeScope,
         {availableLocations.map(row => <option key={row.locationId} value={row.locationId}>{row.name}</option>)}
         {session.scope !== 'area' && <option value="total">全店总量</option>}
       </select></label>
-      <label className="r2-field">实盘数量（{product.retailUnit}）<input aria-label="实盘数量" inputMode="numeric" value={input} disabled={unknown}
+      <label className="r2-field">实盘数量（{product.retailUnit}）<input aria-label="实盘数量" inputMode="numeric" placeholder="没货填 0" value={input} disabled={unknown}
         onChange={event => { if (/^\d{0,5}$/.test(event.target.value)) setInput(event.target.value); }} /></label>
       <label className="r2-check"><input type="checkbox" checked={unknown} onChange={event => setUnknown(event.target.checked)} />记录为未知</label>
       <button className="button primary small" disabled={!unknown && input === ''} onClick={() => {

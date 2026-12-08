@@ -7,7 +7,7 @@ export function Quantity({ item, qty, minimum = 1, maximum = 999, label = item.n
   const [editing, setEditing] = useState<string | null>(null);
   return <div className="quantity" aria-label={item.name + '数量'}>
     <button type="button" aria-label={item.name + '减一'} disabled={qty <= minimum} onClick={() => update(qty - 1)}><Minus size={15} /></button>
-    <input aria-label={label} inputMode="numeric" value={editing ?? qty} onFocus={event => event.currentTarget.select()}
+    <input aria-label={label} inputMode="numeric" placeholder={item.unit} value={editing ?? qty} onFocus={event => event.currentTarget.select()}
       onChange={event => { if (/^\d*$/.test(event.target.value) && event.target.value.length <= String(maximum).length) setEditing(event.target.value); }}
       onBlur={() => { if (editing && Number(editing) >= minimum && Number(editing) <= maximum) update(Number(editing)); setEditing(null); }}
       onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />

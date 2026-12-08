@@ -16,9 +16,6 @@
 .sim-controls select {
   min-width: 0;
   padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--white);
 }
 .sim-status { padding: 6px 12px; text-align: center; color: var(--green-deep); font-size: 12px; }
 .mobile-stage > .fact-phone { --phone-height: clamp(520px, calc(100dvh - 110px), 790px); background: var(--bg-page); border-color: #28252A; box-shadow: 0 18px 42px #181e241e; }
@@ -124,10 +121,6 @@
   min-width: 0;
   width: 100%;
   padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--white);
-  color: var(--ink);
 }
 .r2-count.inventory-work { padding: 0; }
 .r2-form-heading { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
@@ -237,3 +230,18 @@
   .mobile-stage > .fact-phone { --phone-height: clamp(470px, calc(100dvh - 150px), 710px); }
   .fact-phone .fact-body { padding-inline: 10px; }
 }
+
+.today-action { border-left: 3px solid var(--today-priority); }
+.today-action[data-urgency="0"] { --today-priority: #e53935; --today-badge: #fce8e7; --today-ink: #a61d19; }
+.today-action[data-urgency="1"] { --today-priority: #d97706; --today-badge: #fff1d6; --today-ink: #914b07; }
+.today-action[data-urgency="2"] { --today-priority: #6b7280; --today-badge: #f1f2f4; --today-ink: #4b5563; }
+.today-urgency { float: right; margin-left: 6px; padding: 3px 7px; border-radius: 999px; background: var(--today-badge); color: var(--today-ink); font-size: 11px; font-weight: 700; }
+.today-action h3 + .button { margin-top: 7px; }
+
+.stock-item-heading { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; text-align: left; }
+.stock-item-total { text-align: right; }
+.stock-item-total strong { display: block; font-size: 19px; line-height: 1.1; }
+.stock-item-summary { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
+.stock-item .stock-item-attention { color: #914b07; }
+.stock-item .stock-item-discrepancy { color: var(--brand-red-deep); }
+.stock-item .stock-item-source { margin-top: 8px; color: var(--muted); font-size: 11px; }

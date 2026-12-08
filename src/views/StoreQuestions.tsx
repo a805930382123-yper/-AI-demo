@@ -50,9 +50,9 @@ export default function StoreQuestions({ ledger, products, now, execute, notice,
         setLocationId(ledger.locations.find(row => row.locationId === event.target.value)?.locationId ?? ''); invalidate();
       }}><option value="">全部已记录区域</option>{ledger.locations.map(location => <option key={location.locationId} value={location.locationId}>{location.name}</option>)}</select></label>}
       {intent === 'external' && <>
-        <label className="r2-field">外采箱数<input type="number" value={packs} min="1" step="1" onChange={event => { setPacks(event.target.value); invalidate(); }} /></label>
+        <label className="r2-field">外采箱数（箱）<input type="number" value={packs} min="1" step="1" required placeholder="例如 3" onChange={event => { setPacks(event.target.value); invalidate(); }} /></label>
         <label className="r2-check"><input type="checkbox" checked={arrived} onChange={event => { setArrived(event.target.checked); invalidate(); }} />外采已到货</label>
-        {!arrived && <label className="r2-field">预计几天后到货<input type="number" value={days} min="0" step="1" onChange={event => { setDays(event.target.value); invalidate(); }} /></label>}
+        {!arrived && <label className="r2-field">预计几天后到货（天）<input type="number" value={days} min="0" step="1" required placeholder="当天到货填 0" onChange={event => { setDays(event.target.value); invalidate(); }} /></label>}
       </>}
       <button type="submit" className="button primary small" disabled={!text.trim()}>查询或预览</button>
     </form>

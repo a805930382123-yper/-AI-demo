@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Command } from '../domain/events';
 import { CalendarDays, CloudRain, CloudSun, Sun } from 'lucide-react';
-import { dayMs, simulationDay } from '../domain/dates';
+import { dayMs, resolveUpcomingHoliday, simulationDay } from '../domain/dates';
 import { coordinatePurchase } from '../domain/purchasePlanning';
 import type { BusinessState } from '../domain/businessState';
 import type { Product, PurchaseCalculation, PurchaseCart, Recommendation, RecommendationKind, SalesRecord, SkuId, StoreLedger, Weather } from '../domain/types';
@@ -17,7 +17,7 @@ const newCommandId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const currency = (cents: number) => '¥' + (cents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 const labels = { replenish: '日常进货', pause: '暂停进货', clear: '促销活动', introduce: '新品试卖', holiday: '国庆备货', cart: '进货清单' };
 export type DecisionSection = keyof typeof labels;
-const groups: Record<Exclude<keyof typeof labels, 'cart'>, RecommendationKind[]> = {
+export const decisionGroups: Record<Exclude<DecisionSection, 'cart'>, RecommendationKind[]> = {
   replenish: ['verify', 'shelf', 'replenish', 'estimate'], pause: ['pause'], clear: ['quarantine', 'expiry'], introduce: ['trial'], holiday: ['holiday'],
 };
 const priority: Record<Recommendation['priority'], string> = { urgent: '紧急', today: '今日', plan: '计划', opportunity: '机会' };
@@ -98,7 +98,7 @@ function RecommendationCard({ rec, product, execute, checkoutIds, onVerify, sale
           <button className="button subtle small" onClick={() => setChoosing(!choosing)}>暂缓或拒绝</button>
         </div>
         {choosing && <>
-          <label className="r2-field">原因（选填）<input value={reason} onChange={event => setReason(event.target.value)} /></label>
+          <label className="r2-field">原因（选填）<input placeholder="例如：店内还有存货" value={reason} onChange={event => setReason(event.target.value)} /></label>
           <div className="r2-tabs"><button className="button secondary small" onClick={() => decide('defer')}>暂缓一天</button>
             <button className="button secondary small" onClick={() => decide('decline')}>拒绝建议</button></div>
         </>}
@@ -120,16 +120,16 @@ export default function DecisionBoard({ ledger, products, now, execute, onVerify
   const currentCart = ledger.carts.find(row => row.status === 'editing' || row.status === 'review');
   const cartRecommendationIds = new Set(currentCart?.linkedRecommendationIds);
   const orderRank = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
-  const recommendations = (section === 'cart' ? [] : ledger.recommendations.filter(row => row.status === 'pending' && !row.payload.planId && groups[section].includes(row.type)))
+  const recommendations = (section === 'cart' ? [] : ledger.recommendations.filter(row => row.status === 'pending' && !row.payload.planId && decisionGroups[section].includes(row.type)))
     .sort((a, b) => orderRank[a.priority] - orderRank[b.priority]);
   const shopping = section === 'replenish' && execute ? recommendations.filter(rec => rec.type === 'replenish' && rec.confidence !== 'pending' &&
     (rec.purchase?.recommendedPacks ?? 0) > 0) : [];
   return <section aria-label="经营动作">
-    <div className="fact-overview"><h2>{owner ? '经营动作' : '决策与采购'}</h2></div>
+    {!owner && <><div className="fact-overview"><h2>决策与采购</h2></div>
     <div className="r2-tabs">
       {(Object.entries(labels) as [keyof typeof labels, string][]).map(([value, title]) =>
         <button type="button" key={value} className="button secondary small" aria-pressed={value === section} onClick={() => setSection(value)}>{title}</button>)}
-    </div>
+    </div></>}
     {(section !== 'holiday' || !owner) && <div className="fact-overview"><h3>{labels[section]}</h3></div>}
     {section === 'holiday' && execute && <HolidayPlan ledger={ledger} products={products} recommendations={recommendations} now={now}
       seasonalForecasts={seasonalForecasts} execute={execute} cartRecommendationIds={cartRecommendationIds} onBag={onBag} />}
@@ -191,9 +191,12 @@ function HolidayPlan({ ledger, products, recommendations, now, seasonalForecasts
   seasonalForecasts: BusinessState['seasonalForecasts']; execute: ExecuteCommand; cartRecommendationIds: Set<string>; onBag?: () => void;
 }) {
   const { storeId } = ledger.store;
-  const holidayDays = seasonalForecasts.find(forecast => forecast.storeId === storeId)?.days;
-  const first = holidayDays?.[0]?.date;
-  const last = holidayDays?.at(-1)?.date;
+  const holiday = resolveUpcomingHoliday(now);
+  const first = holiday?.start;
+  const last = holiday?.end;
+  const forecastAvailable = !!holiday && seasonalForecasts.some(forecast =>
+    forecast.storeId === storeId && forecast.days[0]?.date === first && forecast.days.at(-1)?.date === last);
+  const title = `${holiday?.name ?? '节日'}备货`;
   const today = simulationDay(now);
   const daysUntil = first ? (Date.parse(first) - Date.parse(today)) / dayMs : 0;
   const budgetCents = ledger.store.constraints.purchaseBudgetCents;
@@ -206,20 +209,21 @@ function HolidayPlan({ ledger, products, recommendations, now, seasonalForecasts
   const saveBudget = () => {
     if (budget !== '.') saveSettings(ledger.weather, budget === '' ? null : Math.round(Number(budget) * 100));
   };
-  return <section className="holiday-plan" aria-label="国庆假期备货">
+  return <section className="holiday-plan" aria-label={title}>
     <header className="holiday-banner"><CalendarDays size={21} aria-hidden="true" /><div>
-      <h3>国庆假期备货</h3>
+      <h3>{title}</h3>
       {first && last && <p>{shortDate(first)}—{shortDate(last)} · {daysUntil > 0 ? `距节日还有 ${daysUntil} 天` : today <= last ? '假期进行中' : '假期已结束'}</p>}
     </div></header>
-    {first && <div className="capsules holiday-weather" role="group" aria-label="节日模拟天气">
+    {forecastAvailable && <div className="capsules holiday-weather" role="group" aria-label="节日模拟天气">
       {(Object.entries(weatherLabels) as [Weather, string][]).map(([weather, title]) => {
         const Icon = weatherIcons[weather];
         return <button type="button" aria-pressed={weather === ledger.weather} key={weather} onClick={() => saveSettings(weather, budgetCents)}>
           <Icon size={16} aria-hidden="true" />{title}</button>;
       })}
     </div>}
-    {!recommendations.length && <p className="fact-empty">本店当前没有国庆备货建议。</p>}
-    {recommendations.map(rec => {
+    {!forecastAvailable ? <p className="fact-empty">{holiday ? '暂缺本节日预测数据。' : '近期没有临近的节日。'}</p> :
+      !recommendations.length && <p className="fact-empty">本店当前没有备货建议。</p>}
+    {forecastAvailable && recommendations.map(rec => {
       const line = rec.purchase!;
       const product = products.find(row => row.skuId === rec.skuId)!;
       const dailyOrders = ledger.orders.filter(order => order.channel === 'platform' && order.status !== 'cancelled' &&
@@ -247,7 +251,7 @@ function HolidayPlan({ ledger, products, recommendations, now, seasonalForecasts
               </div>;
             })}
           </div>
-          <div className="holiday-legend"><span>节前</span><span>国庆假期</span></div>
+          <div className="holiday-legend"><span>节前</span><span>{holiday.name}假期</span></div>
         </figure>
         <dl className="holiday-card holiday-comparison">
           <div data-holiday-total><dt>全周期需要</dt><dd>{total.recommendedPacks} 箱<small>{currency(total.amountCents)}</small></dd></div>
@@ -256,7 +260,7 @@ function HolidayPlan({ ledger, products, recommendations, now, seasonalForecasts
         </dl>
         <div className="holiday-card holiday-budget" data-over-budget={overBudget}>
           <form onSubmit={event => { event.preventDefault(); saveBudget(); }}>
-            <label>本轮采购预算（元）<input inputMode="decimal" placeholder="待填写" value={budget} onBlur={saveBudget} onChange={event => {
+            <label>本轮采购预算（元）<input inputMode="decimal" placeholder="例如 800" value={budget} onBlur={saveBudget} onChange={event => {
               if (/^\d{0,6}(\.\d{0,2})?$/.test(event.target.value)) setBudget(event.target.value);
             }} /></label>
           </form>
@@ -335,6 +339,7 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
   const [offset, setOffset] = useState('1');
   const [estimate, setEstimate] = useState('');
   const [noIncoming, setNoIncoming] = useState(false);
+  const retailUnit = products.find(product => product.skuId === skuId)?.retailUnit;
   const apply = (body: Command) => execute(body);
   return <>
     <StoreDisclosure className="r3-history" title="其他渠道进货登记（非悦合集下单）">
@@ -343,10 +348,10 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
           const product = products.find(row => row.skuId === event.target.value);
           if (product) setSkuId(product.skuId);
         }}>{products.map(product => <option key={product.skuId} value={product.skuId}>{product.name}</option>)}</select>
-        <label htmlFor="external-packs">采购箱数</label><input id="external-packs" inputMode="numeric" value={packs}
+        <label htmlFor="external-packs">采购箱数（箱）</label><input id="external-packs" inputMode="numeric" placeholder="例如 3" value={packs}
           onChange={event => { if (/^\d{0,4}$/.test(event.target.value)) setPacks(event.target.value); }} />
         <label className="r2-check"><input type="checkbox" checked={arrived} onChange={event => setArrived(event.target.checked)} />已到货</label>
-        {!arrived && <><label htmlFor="external-arrival">预计几天后到货</label><input id="external-arrival" inputMode="numeric" value={offset}
+        {!arrived && <><label htmlFor="external-arrival">预计几天后到货（天）</label><input id="external-arrival" inputMode="numeric" placeholder="当天到货填 0" value={offset}
           onChange={event => { if (/^\d{0,3}$/.test(event.target.value)) setOffset(event.target.value); }} /></>}
         <button className="button secondary small" disabled={!Number(packs) || (!arrived && offset === '')} onClick={() => execute({
           type: 'report-external-purchase', storeId: ledger.store.storeId, skuId, packs: Number(packs), arrived,
@@ -367,7 +372,7 @@ function PurchaseFeedback({ ledger, products, now, execute }: { ledger: StoreLed
           const product = active.find(row => row.skuId === event.target.value);
           if (product) setSkuId(product.skuId);
         }}>{active.map(row => <option key={row.skuId} value={row.skuId}>{products.find(product => product.skuId === row.skuId)?.name}</option>)}</select>
-        <label htmlFor="estimate-units">估计日销量</label><input id="estimate-units" inputMode="numeric" value={estimate}
+        <label htmlFor="estimate-units">估计日销量{retailUnit && `（${retailUnit}/天）`}</label><input id="estimate-units" inputMode="numeric" placeholder="例如 10，没卖出填 0" value={estimate}
           onChange={event => { if (/^\d{0,5}$/.test(event.target.value)) setEstimate(event.target.value); }} />
         <label className="r2-check"><input type="checkbox" checked={noIncoming} onChange={event => setNoIncoming(event.target.checked)} />确认当前无在途</label>
         <button className="button secondary small" disabled={estimate === ''} onClick={() => execute({

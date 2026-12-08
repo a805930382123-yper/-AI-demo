@@ -3,23 +3,23 @@
 .yue-bag > div { flex: 1; min-width: 0; font-size: 11px; }
 .yue-bag p { font-size: 15px; font-weight: 750; }
 .yue-bag .button { padding-inline: 8px; white-space: nowrap; }
-.yue-dialog { position: fixed; color: var(--ink); border: none; background: var(--bg-page); overflow: hidden; max-width: 100%; padding: 0; }
-.yue-dialog::backdrop { background: #23212b57; }
-.yue-dialog-drawer { inset: auto 0 0; margin-inline: auto; width: min(460px, 100%); max-height: min(82dvh, 690px); border-radius: 20px 20px 0 0; }
-.yue-dialog-inner { display: flex; flex-direction: column; height: 100%; max-height: inherit; min-height: 0; }
+.yue-dialog { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: flex-end; color: var(--ink); background: #23212b57; }
+.yue-dialog[hidden] { display: none; }
+.yue-dialog-inner { display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--bg-page); }
+.yue-dialog-drawer .yue-dialog-inner { max-height: min(82%, 690px); border-radius: 20px 20px 0 0; }
 .yue-drawer-heading { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex: 0 0 auto; padding: 8px 14px 8px 18px;
   border-bottom: 1px solid var(--line); background: var(--bg-card); }
 .yue-drawer-heading h2 { font-size: 17px; font-weight: 750; }
-.yue-drawer-body { padding: 8px 14px 16px; overflow: auto; overscroll-behavior: contain; }
-.yue-dialog-page { inset: 0; margin: auto; width: min(450px, 100%); height: min(100dvh, 780px); max-height: 100dvh; border-radius: 18px; }
-.yue-checkout { display: flex; flex-direction: column; height: 100%; }
+.yue-drawer-body { min-height: 0; padding: 8px 14px 16px; overflow: auto; overscroll-behavior: contain; }
+.yue-dialog-page .yue-dialog-inner { height: 100%; }
+.yue-checkout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .yue-checkout-header { display: grid; grid-template-columns: 34px 30px 1fr; gap: 5px; align-items: center; padding: 14px 14px 16px;
   color: var(--bg-card); background: var(--brand-header-grad); }
 .yue-checkout-header h2, .yue-checkout-success h3 { font-size: 21px; font-weight: 750; }
 .yue-checkout-header p { grid-column: 2 / -1; font-size: 12px; }
 .yue-checkout-header .icon-button { width: 32px; height: 34px; color: inherit; }
 .yue-checkout-header .icon-button:hover { background: #ffffff30; color: inherit; }
-.yue-checkout-scroll { display: grid; gap: 11px; align-content: start; flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.yue-checkout-scroll { display: grid; gap: 11px; align-content: start; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; }
 .yue-checkout-card { padding: 12px; border-radius: 11px; border: 1px solid var(--line); background: var(--bg-card); }
 .yue-checkout-card h3 { font-weight: 750; margin-bottom: 7px; }
 .yue-checkout-card h3, .yue-checkout-card > small { display: flex; gap: 5px; align-items: center; }
@@ -34,7 +34,6 @@
 .yue-checkout-success { display: grid; gap: 12px; place-content: center; justify-items: center; flex: 1; text-align: center; padding: 20px; }
 .yue-checkout-success svg { color: #15803D; }
 .yue-checkout-success p { font-size: 13px; color: var(--muted); }
-@media (max-width: 500px) { .yue-dialog-page { border-radius: 0; width: 100%; height: 100dvh; } }
 
 .daily-stock-card .r2-check { margin-bottom: 4px; }
 .daily-stock-tags { display: flex; gap: 5px; }

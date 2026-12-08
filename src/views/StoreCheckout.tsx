@@ -47,7 +47,7 @@ export default function StoreCheckout({ ledger, products, execute, notice, cartI
       {submitted ? <div className="yue-checkout-success" role="status">
         <BadgeCheck size={44} aria-hidden="true" /><h3>悦合集订单已提交</h3>
         <p>{orders.length} 笔模拟订单已计入在途，可以在 AI 助手中跟踪配送和收货。</p>
-        <button type="button" className="button primary" onClick={() => onOrders(orders[0]?.orderId)}>返回 AI 助手查看订单</button>
+        <button type="button" className="button primary" autoFocus onClick={() => onOrders(orders[0]?.orderId)}>返回 AI 助手查看订单</button>
       </div> : <>
         <div className="yue-checkout-scroll">
           <section className="yue-checkout-card" aria-label="收货门店">

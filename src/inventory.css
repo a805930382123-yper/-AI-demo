@@ -25,13 +25,13 @@
 .inventory-entry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-top: 10px; }
 .inventory-field { display: flex; flex-direction: column; align-items: start; gap: 4px; font-size: 13px; }
 .inventory-field > span { display: flex; gap: 4px; align-items: center; width: 100%; }
-.inventory-field input { width: min(100% - 1.4em, 92px); min-width: 0; min-height: 37px; padding: 6px 7px; border: 1px solid #c4d9ca; border-radius: 7px; }
+.inventory-field input { width: min(100% - 1.4em, 92px); min-width: 0; min-height: 37px; padding: 6px 7px; }
 .inventory-date { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 8px; }
 .inventory-date input { width: auto; }
 .inventory-card .inventory-reference-note { font-size: 12px; }
 .inventory-batch > summary, .inventory-references > summary { cursor: pointer; color: var(--green-deep); font-size: 14px; font-weight: 750; }
 .inventory-batch > label { display: grid; gap: 4px; margin-top: 8px; font-size: 13px; }
-.inventory-batch textarea { width: 100%; min-height: 78px; padding: 8px; border: 1px solid #c4d9ca; border-radius: 7px; resize: vertical; }
+.inventory-batch textarea { width: 100%; min-height: 78px; padding: 8px; resize: vertical; }
 .inventory-batch-preview { margin-top: 9px; padding: 8px; border-radius: 8px; background: #eef7f0; font-size: 13px; }
 .inventory-batch-preview .button { margin-top: 6px; }
 .inventory-references > div { display: grid; gap: 7px; margin-top: 8px; }

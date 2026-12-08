@@ -10,3 +10,20 @@
 }
 
 .trial-memory-suggestion strong { color: var(--brand-red-deep); }
+
+.store-preferences { display: grid; gap: 10px; margin-top: 10px; }
+.fact-phone .habit-card { margin: 0; padding: 12px; }
+.habit-card h2 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 750; }
+.habit-card h2 + p { color: var(--muted); font-size: 12px; }
+.habit-row { display: flex; align-items: center; width: 100%; min-height: 44px; gap: 6px; padding-block: 8px; border-bottom: 1px solid var(--line); text-align: left; font-size: 13px; }
+.habit-row strong { margin-left: auto; color: var(--muted); font-size: 12px; }
+.habit-row svg { color: var(--muted); }
+.habit-row:last-child { border-bottom: 0; }
+.habit-summary { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--brand-tint); color: var(--brand-red-deep); font-size: 12px; }
+.habit-summary .r2-tabs { margin-bottom: 0; }
+.habit-switch input { appearance: none; width: 36px; height: 20px; flex: 0 0 auto; margin-left: auto; border-radius: 999px; background: #687381; cursor: pointer; }
+.habit-switch input::before { content: ''; display: block; width: 16px; height: 16px; margin: 2px; border-radius: 50%; background: white; }
+.habit-switch input:checked { background: var(--brand-red-deep); }
+.habit-switch input:checked::before { transform: translateX(16px); }
+.habit-edit .button.primary { margin-top: 10px; }
+.habit-edit .quantity { margin: 8px 0; }

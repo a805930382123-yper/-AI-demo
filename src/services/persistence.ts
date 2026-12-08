@@ -115,8 +115,11 @@ function parseDecisionCommand(input: Record<string, unknown>, business: Business
   const base = { storeId: store.storeId, commandId };
   const { type } = input;
   if (type === 'set-forecast-settings' && (input.weather === 'normal' || input.weather === 'hot' || input.weather === 'rain') &&
-    (input.purchaseBudgetCents === null || typeof input.purchaseBudgetCents === 'number')) {
-    return { ...base, type, weather: input.weather, purchaseBudgetCents: input.purchaseBudgetCents };
+    (input.purchaseBudgetCents === null || typeof input.purchaseBudgetCents === 'number') &&
+    (input.coverageDays === undefined || typeof input.coverageDays === 'number') &&
+    (input.trialBudgetCents == null || typeof input.trialBudgetCents === 'number')) {
+    return { ...base, type, weather: input.weather, purchaseBudgetCents: input.purchaseBudgetCents,
+      coverageDays: input.coverageDays, trialBudgetCents: input.trialBudgetCents };
   }
   if ((type === 'decide-recommendation' || type === 'add-to-cart') && typeof input.recommendationId === 'string' && typeof input.revision === 'number') {
     const linked = { ...base, recommendationId: input.recommendationId, revision: input.revision };

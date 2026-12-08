@@ -60,10 +60,14 @@ export function changeDecision(ledger: StoreLedger, state: BusinessState, comman
   const storeId = ledger.store.storeId;
   const result = (next: StoreLedger, newEntityIds: string[] = []): DecisionResult => ({ ledger: next, newEntityIds });
   if (command.type === 'set-forecast-settings') {
-    const purchaseBudgetCents = command.purchaseBudgetCents;
+    const { purchaseBudgetCents, coverageDays, trialBudgetCents } = command;
     if (purchaseBudgetCents !== null && (!Number.isSafeInteger(purchaseBudgetCents) || purchaseBudgetCents < 0)) return { reason: '采购预算需为非负金额。' };
+    if (coverageDays !== undefined && (!Number.isSafeInteger(coverageDays) || coverageDays < 1 || coverageDays > 30)) return { reason: '备货天数需为 1 至 30 天的整数。' };
+    if (trialBudgetCents != null && (!Number.isSafeInteger(trialBudgetCents) || trialBudgetCents < 0)) return { reason: '试卖预算需为非负金额。' };
     return result({ ...ledger, weather: command.weather,
-      store: { ...ledger.store, constraints: { ...ledger.store.constraints, purchaseBudgetCents } }, ledgerVersion: ledger.ledgerVersion + 1 });
+      store: { ...ledger.store, constraints: { ...ledger.store.constraints, purchaseBudgetCents,
+        ...(coverageDays === undefined ? {} : { coverageDays }), ...(trialBudgetCents === undefined ? {} : { trialBudgetCents }) } },
+      ledgerVersion: ledger.ledgerVersion + 1 });
   }
 
   if (command.type === 'set-sales-estimate') {

@@ -64,7 +64,7 @@ export default function StoreQuickStock({ ledger, product, now, executeBatch, no
         const field = location.type === 'backroom' ? location.name : `${location.name}（货架）`;
         return <fieldset className="quick-location" key={locationId}>
           <legend>{field}</legend>
-          <label className="r2-field">实盘数量（{retailUnit}）<input aria-label={`${field}实盘数量`} inputMode="numeric" disabled={inputs[locationId] === null}
+          <label className="r2-field">实盘数量（{retailUnit}）<input aria-label={`${field}实盘数量（${retailUnit}）`} inputMode="numeric" placeholder="没货填 0" disabled={inputs[locationId] === null}
             value={inputs[locationId] ?? ''} onChange={event => { if (/^\d{0,5}$/.test(event.target.value)) setInputs({ ...inputs, [locationId]: event.target.value }); }} /></label>
           <button type="button" className="button secondary small" onClick={() => setInputs({ ...inputs, [locationId]: '0' })}>
             {location.type === 'backroom' ? '后仓也没货' : '货架没货了'}</button>
@@ -98,7 +98,7 @@ export default function StoreQuickStock({ ledger, product, now, executeBatch, no
   if (phase === 'receipt') return <section className="quick-result" aria-label="补架结果">
     <BadgeCheck size={36} aria-hidden="true" /><h2>货架已补好</h2>
     <p>货架 {quantityAt(shelf.locationId)} {retailUnit} · 后仓 {quantityAt(rear.locationId)} {retailUnit} · 总库存 {item?.total.quantity} {retailUnit}（不变）</p>
-    <button type="button" className="button primary" onClick={onReturn}>返回今日经营</button>
+    <button type="button" className="button primary" onClick={onReturn}>返回首页</button>
   </section>;
 
   const pending = ledger.recommendations.find(rec => rec.skuId === skuId && rec.type === 'shelf' && rec.status === 'pending');
@@ -140,7 +140,7 @@ export default function StoreQuickStock({ ledger, product, now, executeBatch, no
         setFailed(!saved);
         if (saved) onReturn();
       }}>稍后再补</button>
-    </> : <button type="button" className="button primary" onClick={onReturn}>返回今日经营</button>}
+    </> : <button type="button" className="button primary" onClick={onReturn}>返回首页</button>}
     {failed && notice && <p role="alert" className="r3-warning">{notice}</p>}
   </section>;
 }

@@ -1,13 +1,15 @@
-import { BatteryFull, ChevronRight, ClipboardList, House, LayoutGrid, MessageCircle, Store, UserRound, Wifi } from 'lucide-react';
+import { BatteryFull, CalendarDays, ChevronRight, ClipboardList, House, LayoutGrid, Megaphone, MessageCircle, Package, PackagePlus, PauseCircle, Store, UserRound, Wifi } from 'lucide-react';
 import { useState } from 'react';
 import type { BusinessState } from '../domain/businessState';
+import { holidayStockLabel, resolveUpcomingHoliday } from '../domain/dates';
+import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
 import type { DataQuality, FactSource, InventoryFact, LocationId, SkuId, StoreId, StoreLedger, Task, View } from '../domain/types';
 import { formatSimulationTime, type selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
-import DecisionBoard, { type DecisionSection } from './DecisionBoard';
+import DecisionBoard, { cartNeedsAction, decisionGroups, type DecisionSection } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsTab } from './OperationsWorkbench';
-import { HubEventTimeline, HubTrace, StoreCampaigns, StorePreferences } from './StoreLearning';
+import { HubEventTimeline, HubTrace, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
 import StoreCheckout, { StoreBag } from './StoreCheckout';
 import StoreDialog from './StoreDialog';
@@ -38,14 +40,14 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
   </>;
 }
 
-const screens = { today: '今日简报', quickCount: '快速核对库存', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作',
+const screens = { today: '首页', quickCount: '快速核对库存', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作', taskMenu: '我要办的',
   tasks: '任务中心', campaigns: '门店活动', profile: '门店资料', preferences: '经营习惯', hubOverview: '运行总览', trace: '决策追溯',
   hubMemory: '记忆中枢', hubEvaluation: '效果评估', adminOverview: '运营总览', adminAssets: '门店列表', adminOpportunity: '经营机会',
   adminResource: '资源与策略', adminPlans: '执行与成效', adminPermissions: '数据与权限' } as const;
 export type DemoScreen = keyof typeof screens;
 const modules: Record<View, { label: string; screens: DemoScreen[] }[]> = {
-  mobile: [{ label: '今日', screens: ['today', 'quickCount'] }, { label: '货盘', screens: ['ledger', 'count', 'diagnosis'] },
-    { label: '任务', screens: ['tasks', 'actions', 'campaigns'] }, { label: '我的', screens: ['profile', 'preferences'] }],
+  mobile: [{ label: '首页', screens: ['today', 'quickCount'] }, { label: '货盘', screens: ['ledger', 'count', 'diagnosis'] },
+    { label: '任务', screens: ['taskMenu', 'tasks', 'actions', 'campaigns'] }, { label: '我的', screens: ['profile', 'preferences'] }],
   hub: [{ label: '运行总览', screens: ['hubOverview'] }, { label: '数据与货盘', screens: ['ledger'] }, { label: '经营诊断', screens: ['diagnosis'] },
     { label: '决策与任务', screens: ['trace', 'actions', 'tasks'] }, { label: '记忆中枢', screens: ['hubMemory'] }, { label: '效果评估', screens: ['hubEvaluation'] }],
   admin: [{ label: '运营总览', screens: ['adminOverview'] }, { label: '门店资产', screens: ['adminAssets', 'ledger', 'diagnosis', 'actions', 'tasks'] },
@@ -57,6 +59,10 @@ const operationScreens: Record<OperationsTab, DemoScreen> = { overview: 'adminOv
 const mobileIcons = [House, LayoutGrid, ClipboardList, UserRound];
 const taskTabs: Record<string, TaskTab> = { purchase: 'purchase', 'shelf-transfer': 'shop', verification: 'verification', 'pause-review': 'followup' };
 const stockFilters = { all: '全部商品', focus: '待处理异常', area: '按区域看', full: '全店体检' } as const;
+const actionTiles = [
+  ['replenish', '日常进货', Package], ['holiday', '节日备货', CalendarDays], ['pause', '暂停进货', PauseCircle],
+  ['clear', '促销活动', Megaphone], ['introduce', '新品试卖', PackagePlus], ['cart', '经营清单', ClipboardList],
+] as const;
 
 export default function StoreFactView({ view, facts, ledger, business, execute, executeBatch, notice, onStore, initialScreen, initialTaskTab }: {
   view: View; facts: ReturnType<typeof selectStoreFacts>; ledger: StoreLedger; business: BusinessState; execute: ExecuteCommand;
@@ -117,16 +123,48 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         initialArea={area} onAreaChange={setArea} onAreaCount={id => { const sessionId = startCount(execute, ledger.store.storeId, 'area', [id]);
           if (sessionId) { setSelected(sessionId); navigate('count'); } }} />}
       {!facts.canSeeLedger && <p className="fact-empty">经营货盘未授权。{facts.canSeeOnboarding && (ledger.assortment.some(row => row.status === 'active' || row.status === 'trial') ? '货盘正在建档。' : '经营货盘待建档。')}</p>}
-      {facts.canSeeLedger && showProducts && <label className="r2-field stock-search">查找商品或位置<input value={search} onChange={event => setSearch(event.target.value)} /></label>}
+      {facts.canSeeLedger && showProducts && <label className="r2-field stock-search">查找商品或位置<input placeholder="例如：饮用水、后仓" value={search} onChange={event => setSearch(event.target.value)} /></label>}
       {facts.canSeeLedger && showProducts && !rows.length && <p className="fact-empty">{searchText ? '没有匹配的已建档商品。' : '暂无已建档商品。'}</p>}
       {showProducts && rows.map(row => {
         const { skuId, name, retailUnit, packSize } = row.product;
-        const title = <>
+        const inventoryUnits = row.total?.quality === 'effective' || row.total?.quality === 'estimated' ? row.total.quantity : null;
+        const salesEstimate = ledger.salesEstimates.find(item => item.skuId === skuId)?.dailyUnits;
+        const daily = row.salesDays && row.salesUnits !== null ? Number((row.salesUnits / row.salesDays).toFixed(1)) : salesEstimate ?? null;
+        const awaiting = row.total?.quality === 'stale' || row.total?.quality === 'pending' || row.total?.quality === 'estimated';
+        const tags = [awaiting ? '待核对' : inventoryUnits === null ? '库存未知' : '', salesEstimate !== undefined && !row.salesDays || row.salesDays > 0 && row.salesDays < 28 ? '销量估算' : ''].filter(Boolean);
+        const needsRestock = ledger.recommendations.some(rec => rec.skuId === skuId && rec.type === 'replenish' &&
+          rec.status === 'pending' && rec.validUntil > facts.clock && (rec.purchase?.recommendedPacks ?? 0) > 0);
+        const different = row.book?.quantity != null && inventoryUnits !== null && inventoryUnits !== row.book.quantity;
+        const title = owner ? <div className="stock-item-heading">
+          <div><strong>{name}</strong><small>{packSize} {retailUnit}/箱</small></div>
+          <div className="stock-item-total"><small>店里还有</small><strong>{stockText(inventoryUnits, retailUnit)}</strong></div>
+          <div className="stock-item-summary"><small>平均日销 {stockText(daily, retailUnit)} · 在途 {stockText(row.incomingUnits, retailUnit)}</small>
+            {tags.map(tag => <span className="store-tag warning" key={tag}>{tag}</span>)}
+            {needsRestock && <small className="stock-item-attention">库存偏少，建议补货</small>}
+          </div>
+        </div> : <>
             <div><strong>{name}</strong><small>{view === 'hub' && <>{skuId} · </>}{packSize} {retailUnit}/箱</small></div>
             <div><strong>{stockText(row.total?.quality === 'effective' || row.total?.quality === 'estimated' ? row.total.quantity : null, retailUnit)}</strong>
               <small>{row.status === 'historical' ? '历史采购关联' : labels[row.total?.quality ?? 'unknown']}</small></div>
           </>;
-        const content = <>
+        const content = owner ? <>
+          <dl className="fact-values">
+            <div><dt>店里还有</dt><dd data-fact="effective"><strong>{stockText(inventoryUnits, retailUnit)}</strong>
+              {row.positions.length > 0 && <small>{row.positions.map(position => `${position.name} ${stockText(
+                position.quality === 'effective' || position.quality === 'estimated' ? position.quantity : null, retailUnit)}`).join(' · ')}</small>}</dd></div>
+            <div><dt>在途</dt><dd data-fact="incoming"><strong>{stockText(row.incomingUnits, retailUnit)}</strong>
+              {ledger.orders.filter(order => isOpenOrder(order) && order.lines.some(line => line.skuId === skuId && remainingUnits(line) > 0))
+                .map(order => <small key={order.orderId}>预计 {formatSimulationTime(order.expectedAt)} 到货</small>)}</dd></div>
+            <div><dt>近 28 天销量</dt><dd data-fact="sales"><strong>{stockText(row.salesUnits, retailUnit)}</strong></dd></div>
+            <div><dt>系统记录</dt><dd data-fact="book"><strong>{stockText(row.book?.quantity ?? null, retailUnit)}</strong>
+              {different && <small className="stock-item-discrepancy">与店内库存相差 {Math.abs(inventoryUnits - (row.book?.quantity ?? 0))} {retailUnit}</small>}</dd></div>
+          </dl>
+          {row.batches.length > 0 && <ul className="fact-batches" aria-label="已核实批次">{row.batches.map(batch => <li key={batch.batchId}>
+            {batch.expiresAt} 到期 · {batch.quantity} {retailUnit} · {row.positions.find(position => position.locationId === batch.locationId)?.name}
+          </li>)}</ul>}
+          <button className="button subtle small" onClick={() => onVerify(skuId)}>核对或纠正库存</button>
+          {row.total?.observedAt != null && <small className="stock-item-source">{sources[row.total.source]} · {formatSimulationTime(row.total.observedAt)}</small>}
+        </> : <>
           <dl className="fact-values">
             <div><dt>{owner ? '店里还有' : '有效库存'}</dt><dd data-fact="effective"><InventoryValue fact={row.total} unit={retailUnit} /></dd></div>
             <div><dt>{owner ? '系统记录库存' : 'ERP 账面'}</dt><dd data-fact="book"><InventoryValue fact={row.book} unit={retailUnit} /></dd></div>
@@ -137,7 +175,6 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
               <dt>{position.name}</dt><dd><InventoryValue fact={position} unit={retailUnit} /></dd>
             </div>)}
           </dl>
-          {view === 'mobile' && <button className="button subtle small" onClick={() => onVerify(skuId)}>核对或纠正库存</button>}
           {row.batches.length > 0 && <ul className="fact-batches" aria-label="已核实批次">
             {row.batches.map(batch => <li key={batch.batchId}>
               {batch.expiresAt} 到期 · {batch.quantity} {retailUnit} · {row.positions.find(position => position.locationId === batch.locationId)?.name}
@@ -177,17 +214,16 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         {view === 'mobile' && <Icon size={19} aria-hidden="true" />}<span>{row.label}</span></button>;
     })}
   </nav>;
-  const secondary = (!owner || activeModule.screens[0] === 'tasks' || activeModule.screens[0] === 'profile') && activeModule.screens.length > 1 && <nav className="fact-navigation" aria-label="模块页面">
+  const secondary = (!owner || activeModule.screens[0] === 'profile') && activeModule.screens.length > 1 && <nav className="fact-navigation" aria-label="模块页面">
     {activeModule.screens.filter(visible).map(key => <button type="button" className="button subtle small" aria-pressed={chosen === key}
       key={key} onClick={() => navigate(key)}>{screens[key]}</button>)}
   </nav>;
   const content = <>
     {secondary}
     <div className="fact-body" key={(operationsTab ? 'operations' : chosen) + ledger.store.storeId}>
-      {chosen === 'today' && <StoreToday ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={sku => { setQuickSku(sku); navigate('quickCount'); }} onItems={openItems}
-        onTasks={chooseTask} onStock={() => { navigate('ledger'); setStockFilter('focus'); }} onCount={() => { setSelected(null); navigate('count'); }}
-        onCampaigns={() => navigate('campaigns')} />}
-      {chosen === 'quickCount' && quickSku && <><button type="button" className="button subtle small" onClick={() => navigate('today')}>返回今日</button>
+      {chosen === 'today' && <StoreToday state={business} ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={sku => { setQuickSku(sku); navigate('quickCount'); }} onItems={openItems}
+        onTasks={chooseTask} onStock={() => { navigate('ledger'); setStockFilter('focus'); }} onCount={() => { setSelected(null); navigate('count'); }} />}
+      {chosen === 'quickCount' && quickSku && <><button type="button" className="button subtle small" onClick={() => navigate('today')}>返回首页</button>
         <StoreQuickStock key={quickSku} ledger={ledger} product={products.find(product => product.skuId === quickSku)!} now={facts.clock}
           executeBatch={executeBatch} notice={notice} onReturn={() => navigate('today')} /></>}
       {chosen === 'ledger' && ledgerPanel}
@@ -195,13 +231,31 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
       {chosen === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock}
         historyOnly={historyOnly} onResume={() => setHistoryOnly(false)} />}
       {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
+      {owner && ['taskMenu', 'tasks', 'campaigns'].includes(chosen) && <nav className="capsules task-perspectives" aria-label="任务视角">
+        <button type="button" aria-pressed={chosen === 'taskMenu'} onClick={() => navigate('taskMenu')}>我要办的</button>
+        <button type="button" aria-pressed={chosen !== 'taskMenu'} onClick={() => navigate('tasks')}>进度与订单</button>
+      </nav>}
+      {chosen === 'taskMenu' && <div className="task-action-grid" aria-label="经营动作">
+        {actionTiles.map(([group, name, Icon]) => {
+          const holiday = group === 'holiday' ? resolveUpcomingHoliday(facts.clock) : undefined;
+          const count = group === 'cart' ? ledger.carts.filter(cartNeedsAction).length :
+            group === 'holiday' && !business.seasonalForecasts.some(forecast => holiday && forecast.storeId === ledger.store.storeId &&
+              forecast.days[0]?.date === holiday.start && forecast.days.at(-1)?.date === holiday.end) ? 0 :
+              ledger.recommendations.filter(rec => rec.status === 'pending' && rec.validUntil > facts.clock && !rec.payload.planId &&
+                decisionGroups[group].includes(rec.type)).length;
+          const title = group === 'holiday' ? holidayStockLabel(facts.clock) : name;
+          return <button type="button" key={group} onClick={() => openItems(group)}>
+            <Icon size={22} aria-hidden="true" /><span>{title}</span>{count > 0 && <span className="task-action-count" aria-label={`${count} 项待处理`}>{count}</span>}
+          </button>;
+        })}
+      </div>}
+      {owner && chosen === 'actions' && <button type="button" className="button subtle small" onClick={() => navigate('taskMenu')}>‹ 返回我要办的</button>}
       {chosen === 'actions' && <DecisionBoard key={decisionSection} ledger={ledger} products={products} now={facts.clock} initialSection={decisionSection}
         seasonalForecasts={business.seasonalForecasts}
         execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
-      {chosen === 'tasks' && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
+      {(chosen === 'tasks' || chosen === 'campaigns') && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
         execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined} onVerify={owner ? onVerify : undefined}
-        onSuggestions={visible('actions') ? () => navigate('actions') : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onCheckout={owner ? onCheckout : undefined} />}
-      {chosen === 'campaigns' && <StoreCampaigns state={business} ledger={ledger} execute={execute} executeBatch={executeBatch} onPurchase={openBag} />}
+        limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onPurchase={owner ? openBag : undefined} />}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
           <div><dt>面积</dt><dd>{ledger.store.areaM2} ㎡</dd></div><div><dt>营业时间</dt><dd>{ledger.store.businessHours.opens}–{ledger.store.businessHours.closes}</dd></div>
@@ -209,7 +263,7 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
           <div><dt>账号与服务</dt><dd>模拟店主账号 · 演示服务</dd></div></dl>
         <p className="fact-empty">可在经营习惯中调整首次试卖箱数和授权范围。</p>
       </section>}
-      {chosen === 'preferences' && <StorePreferences state={business} ledger={ledger} execute={execute} />}
+      {chosen === 'preferences' && <StorePreferences state={business} ledger={ledger} execute={execute} executeBatch={executeBatch} />}
       {operationsTab && <OperationsWorkbench state={business} execute={execute} tab={operationsTab} onTab={key => setSection(operationScreens[key])}
         onStore={id => { onStore(id); navigate('ledger'); }} />}
       {(chosen === 'hubOverview' || chosen === 'trace' || chosen === 'hubMemory' || chosen === 'hubEvaluation') && <HubTrace state={business} ledger={ledger}
@@ -226,12 +280,12 @@ export default function StoreFactView({ view, facts, ledger, business, execute, 
         <MessageCircle size={17} aria-hidden="true" />问一问 AI 助手<ChevronRight size={16} aria-hidden="true" /></button></div>}
       <StoreBag ledger={ledger} onOpen={openBag} />
       {primary}
+      <StoreDialog label="问一问 AI 助手" open={overlay?.kind === 'ask'} onClose={() => setOverlay(undefined)}>
+        <div className="yue-drawer-body"><StoreQuestions key={ledger.store.storeId} ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice}
+          onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }} onBag={openBag} /></div>
+      </StoreDialog>
+      {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} execute={execute} notice={notice} cartId={overlay.cartId}
+        onCheckout={onCheckout} onClose={() => setOverlay(undefined)} onOrders={orderId => { setOverlay(undefined); chooseTask(undefined, 'purchase', orderId); }} />}
     </div>
-    {overlay?.kind === 'ask' && <StoreDialog label="问一问 AI 助手" onClose={() => setOverlay(undefined)}>
-      <div className="yue-drawer-body"><StoreQuestions ledger={ledger} products={products} now={facts.clock} execute={execute} notice={notice}
-        onDiagnosis={location => { setOverlay(undefined); navigate('ledger'); setStockFilter('area'); setArea(location); }} onBag={openBag} /></div>
-    </StoreDialog>}
-    {overlay && overlay.kind !== 'ask' && <StoreCheckout ledger={ledger} products={products} execute={execute} notice={notice} cartId={overlay.cartId}
-      onCheckout={onCheckout} onClose={() => setOverlay(undefined)} onOrders={orderId => { setOverlay(undefined); chooseTask(undefined, 'purchase', orderId); }} />}
   </main> : <main className="fact-desktop">{heading}<div className="r6-desktop-grid">{primary}<div className="r6-desktop-content">{content}</div></div></main>;
 }

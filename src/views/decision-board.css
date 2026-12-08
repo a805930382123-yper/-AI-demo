@@ -45,7 +45,7 @@
 .holiday-comparison small { display: block; margin-top: 3px; font-size: 12px; }
 .holiday-budget { display: grid; gap: 7px; font-size: 12px; }
 .holiday-budget label { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-weight: 650; }
-.holiday-budget input { width: 6.5em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; text-align: end; }
+.holiday-budget input { width: 6.5em; text-align: end; }
 .holiday-budget progress { width: 100%; height: 7px; border: 0; border-radius: 100px; overflow: hidden; background: var(--bg-page); }
 .holiday-budget progress::-webkit-progress-bar { background: var(--bg-page); }
 .holiday-budget progress::-webkit-progress-value { background: var(--brand-red); }
@@ -54,4 +54,4 @@
 .holiday-budget[data-over-budget='true'] progress::-moz-progress-bar { background: var(--warm); }
 .r3-cart .quantity { display: inline-flex; align-items: center; gap: 3px; margin-top: 5px; }
 .r3-cart .quantity button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 5px; }
-.r3-cart .quantity input { width: 42px; text-align: center; border: 1px solid var(--line); border-radius: 5px; padding: 5px; }
+.r3-cart .quantity input { width: 42px; padding: 5px; }

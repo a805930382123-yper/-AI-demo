@@ -14,3 +14,10 @@
 .task-types { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
 .task-types .button { border-color: var(--line); border-radius: 20px; background: var(--bg-card); color: var(--muted); padding-inline: 9px; }
 .task-types .button[aria-pressed="true"] { color: var(--brand-red-deep); background: var(--brand-tint); border-color: var(--brand-border); }
+
+.fact-phone .task-perspectives { margin-block: 10px; background: var(--bg-card); }
+.fact-phone .task-perspectives button { flex: 1; }
+.task-action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.task-action-grid button { position: relative; min-height: 82px; display: grid; gap: 7px; place-content: center; justify-items: center; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; background: var(--bg-card); font-size: 12px; font-weight: 700; }
+.task-action-grid svg { color: var(--brand-red); }
+.task-action-grid .task-action-count { position: absolute; top: 7px; right: 7px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--brand-red-deep); color: #fff; font-size: 10px; line-height: 16px; }
