@@ -42,7 +42,6 @@
 .ops-window button { border-radius: 16px; padding: 5px 11px; color: var(--muted); }
 .ops-window button[aria-pressed="true"] { background: var(--brand-tint); color: var(--brand-red-deep); font-weight: 700; }
 .ops-back.button { min-height: 28px; margin: -2px 0 3px; padding-inline: 0; }
-.ops-store-back.button { min-height: 28px; margin: 2px 0 4px; padding-inline: 0; color: #fff; }
 .ops-start { align-self: flex-start; }
 .ops-muted { color: var(--muted); }
 .ops-money { color: var(--brand-red-deep); white-space: nowrap; }

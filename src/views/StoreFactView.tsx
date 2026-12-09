@@ -4,12 +4,13 @@ import type { BusinessState } from '../domain/businessState';
 import { holidayStockLabel, resolveUpcomingHoliday, simulationDay } from '../domain/dates';
 import { isOpenOrder, remainingUnits } from '../domain/fulfillment';
 import type { DataQuality, FactSource, InventoryFact, LocationId, SkuId, StoreId, StoreLedger, Task, View } from '../domain/types';
-import type { OperationsWindow } from '../selectors/operations';
+import { selectOperatingStoreProfile, type OperationsWindow } from '../selectors/operations';
 import { formatSimulationTime, selectStoreFacts } from '../selectors/storeFacts';
 import { DiagnosisPanel } from './DiagnosisPanel';
 import DecisionBoard, { cartNeedsAction, decisionGroups, ResumePurchaseButton, type DecisionSection, type PurchaseDrafts } from './DecisionBoard';
 import InventoryWorkbench, { startCount, type ExecuteCommand } from './InventoryWorkbench';
 import OperationsWorkbench, { type OperationsPlan, type OperationsTab } from './OperationsWorkbench';
+import OperatingStoreProfile, { type StoreProfileTab } from './OperatingStoreProfile';
 import { HubEventTimeline, HubTrace, StorePreferences } from './StoreLearning';
 import StoreQuestions from './StoreQuestions';
 import StoreCheckout, { StoreBag } from './StoreCheckout';
@@ -44,19 +45,24 @@ function InventoryValue({ fact, unit }: { fact: InventoryFact | null; unit: stri
 const screens = { today: '首页', quickCount: '快速核对库存', ledger: '货盘档案', count: '现场盘点', diagnosis: '经营诊断', actions: '经营动作', taskMenu: '我要办的',
   tasks: '任务中心', campaigns: '门店活动', profile: '门店资料', preferences: '经营习惯', hubOverview: '运行总览', trace: '决策追溯',
   hubMemory: '记忆中枢', hubEvaluation: '效果评估', adminOverview: '运营总览', adminAssets: '门店列表', adminOpportunity: '经营机会',
-  adminResource: '资源与策略', adminPlans: '执行与成效', adminPermissions: '数据与权限', adminOrders: '采购与订单明细' } as const;
+  adminResource: '资源与策略', adminPlans: '执行与成效', adminPermissions: '数据与权限', adminOrders: '采购与订单明细',
+  adminStoreOverview: '经营概况', adminStoreHabits: '经营习惯', adminStoreHistory: '活动及历史成效' } as const;
 export type DemoScreen = keyof typeof screens;
 const modules: Record<View, { label: string; screens: DemoScreen[] }[]> = {
   mobile: [{ label: '首页', screens: ['today', 'quickCount'] }, { label: '货盘', screens: ['ledger', 'count', 'diagnosis'] },
     { label: '任务', screens: ['taskMenu', 'tasks', 'actions', 'campaigns'] }, { label: '我的', screens: ['profile', 'preferences'] }],
   hub: [{ label: '运行总览', screens: ['hubOverview'] }, { label: '数据与货盘', screens: ['ledger'] }, { label: '经营诊断', screens: ['diagnosis'] },
     { label: '决策与任务', screens: ['trace', 'actions', 'tasks'] }, { label: '记忆中枢', screens: ['hubMemory'] }, { label: '效果评估', screens: ['hubEvaluation'] }],
-  admin: [{ label: '运营总览', screens: ['adminOverview', 'adminOrders'] }, { label: '门店资产', screens: ['adminAssets', 'ledger', 'diagnosis', 'actions', 'tasks'] },
+  admin: [{ label: '运营总览', screens: ['adminOverview', 'adminOrders'] },
+    { label: '门店资产', screens: ['adminAssets', 'adminStoreOverview', 'ledger', 'diagnosis', 'tasks', 'adminStoreHabits', 'adminStoreHistory'] },
     { label: '经营机会', screens: ['adminOpportunity'] }, { label: '资源与策略', screens: ['adminResource'] },
     { label: '执行与成效', screens: ['adminPlans'] }, { label: '数据与权限', screens: ['adminPermissions'] }],
 };
 const operationScreens: Record<OperationsTab, DemoScreen> = { overview: 'adminOverview', opportunity: 'adminOpportunity', resource: 'adminResource',
   plans: 'adminPlans', assets: 'adminAssets', permissions: 'adminPermissions', orders: 'adminOrders' };
+const adminPlatformScreens = new Set(Object.values(operationScreens));
+const profileScreens: Record<StoreProfileTab, DemoScreen> = { overview: 'adminStoreOverview', stock: 'ledger', purchase: 'tasks',
+  habits: 'adminStoreHabits', history: 'adminStoreHistory' };
 const mobileIcons = [House, LayoutGrid, ClipboardList, UserRound];
 const taskTabs: Record<string, TaskTab> = { purchase: 'purchase', 'shelf-transfer': 'shop', verification: 'verification', 'pause-review': 'followup' };
 const stockFilters = { all: '全部商品', focus: '待处理异常', area: '按区域看', full: '全店体检' } as const;
@@ -87,7 +93,8 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
   const [stockFilter, setStockFilter] = useState<keyof typeof stockFilters>('all');
   const [historyOnly, setHistoryOnly] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, PurchaseDrafts>>({});
-  const adminLedger = view === 'admin' && adminStoreId ? business.stores.find(row => row.store.storeId === adminStoreId && row.store.authorization.length > 0) : undefined;
+  const adminProfile = view === 'admin' && adminStoreId && !adminPlatformScreens.has(section) ? selectOperatingStoreProfile(business, adminStoreId) : null;
+  const adminLedger = adminProfile ? business.stores.find(row => row.store.storeId === adminProfile.store.storeId) : undefined;
   const ledger = adminLedger ?? selectedLedger;
   const facts = adminLedger ? selectStoreFacts(business, adminLedger.store.storeId, 'admin') : selectedFacts;
   const draftKey = `${ledger.store.storeId}/${simulationDay(facts.clock)}`;
@@ -97,10 +104,13 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
   const visible = (screen: DemoScreen) => screen === 'diagnosis' ? facts.canSeeLedger : screen === 'actions' ? facts.canSeeLedger && facts.canSeePurchase :
     screen === 'tasks' ? showFullTasks || facts.canSeePurchase : true;
   const activeModule = modules[view].find(row => row.screens.includes(section)) ?? modules[view][0];
-  const chosen = view === 'admin' && !adminLedger && !section.startsWith('admin') ? 'adminAssets' : visible(section) ? section : activeModule.screens[0];
+  const chosen = view === 'admin' ? (adminProfile || adminPlatformScreens.has(section) ? section : 'adminAssets') :
+    visible(section) ? section : activeModule.screens[0];
   const operationsTab = (Object.keys(operationScreens) as OperationsTab[]).find(key => operationScreens[key] === chosen);
+  const profileTab = chosen === 'diagnosis' ? 'stock' :
+    (Object.keys(profileScreens) as StoreProfileTab[]).find(key => profileScreens[key] === chosen) ?? 'overview';
   const navigate = (target: DemoScreen) => {
-    if (view === 'admin' && target.startsWith('admin')) {
+    if (view === 'admin' && adminPlatformScreens.has(target)) {
       setAdminStoreId(undefined);
       setOperationPlan(undefined);
     }
@@ -127,10 +137,16 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
     navigate('actions'); setDecisionSection(group);
   };
   const searchText = search.trim().toLocaleLowerCase();
-  const rows = facts.rows.filter(row => `${owner ? '' : row.product.skuId} ${row.product.name} ${row.positions.map(position => position.name).join(' ')}`.toLocaleLowerCase().includes(searchText) &&
+  const rows = facts.rows.filter(row => `${view === 'hub' ? row.product.skuId : ''} ${row.product.name} ${row.positions.map(position => position.name).join(' ')}`.toLocaleLowerCase().includes(searchText) &&
     (!owner || stockFilter !== 'area' || !area || row.positions.some(position => position.locationId === area)));
   const coverage = facts.assortmentCount ? (facts.effectiveCount ?? 0) / facts.assortmentCount * 100 : null;
   const showProducts = !owner || stockFilter === 'all' || stockFilter === 'area';
+  const historicalPurchases = facts.history.length > 0 && <section className="fact-history">
+    <h2>历史采购</h2>
+    <ul>{facts.history.map(row => <li key={row.purchaseId}>
+      <span>{row.product.name}</span><strong>{row.packs} 箱 / {row.units} {row.product.retailUnit}</strong>
+    </li>)}</ul>
+  </section>;
   const ledgerPanel = <>
       <div className={owner ? 'stock-brief' : 'fact-overview'}>
         <div className="stock-heading"><h2>{owner ? '门店货盘' : '货盘档案'}</h2>{owner && <button className="button subtle small" onClick={() => { navigate('count'); setHistoryOnly(true); }}>盘点记录</button>}</div>
@@ -209,12 +225,7 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
         return view !== 'hub' ? <StoreDisclosure className="fact-row stock-item" key={skuId} data-sku={skuId} title={title}>{content}</StoreDisclosure> :
           <details className="fact-row" key={skuId} data-sku={skuId}><summary>{title}</summary>{content}</details>;
       })}
-      {showProducts && facts.history.length > 0 && <section className="fact-history">
-        <h2>历史采购</h2>
-        <ul>{facts.history.map(row => <li key={row.purchaseId}>
-          <span>{row.product.name}</span><strong>{row.packs} 箱 / {row.units} {row.product.retailUnit}</strong>
-        </li>)}</ul>
-      </section>}
+      {showProducts && historicalPurchases}
       {!owner && facts.canSeeLedger && ledger.locations.length > 0 && <section className="fact-space" aria-label="空间档案">
         <div className="fact-overview"><h2>空间档案</h2></div>
         {ledger.locations.map(location => <details className="fact-row" key={location.locationId}>
@@ -227,13 +238,15 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
       {view === 'hub' && <HubEventTimeline title="模拟盘点及交易变动" events={events.filter(event => 'storeId' in event && event.storeId === ledger.store.storeId &&
         (event.type === 'inventory-confirmed' || event.type === 'book-stock-synced' || event.type === 'fulfillment-recorded'))} />}
   </>;
+  const taskCenter = <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab}
+    taskId={openTask.id} orderId={openTask.orderId} execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined}
+    onVerify={owner ? onVerify : undefined} limited={!showFullTasks} canSeePurchase={facts.canSeePurchase}
+    showInternal={view === 'hub'} onPurchase={owner ? openBag : undefined} requestConfirmation={owner ? requestConfirmation : undefined} />;
   const heading = <header className="fact-heading">
       <h1>{owner ? <><YueBrandMark />悦合集 · AI 经营助手</> : headings[view]}</h1>
-      {view === 'admin' && !operationsTab && adminLedger && <button type="button" className="button small ops-store-back"
-        onClick={() => navigate('adminAssets')}>‹ 返回门店列表</button>}
-      <p><Store size={15} aria-hidden="true" />{view === 'admin' && (operationsTab || !adminLedger) ?
+      {!adminProfile && <p><Store size={15} aria-hidden="true" />{view === 'admin' ?
         `全部授权门店（${business.stores.filter(row => row.store.authorization.length > 0).length} 家）` : facts.store.name}
-        {view === 'hub' && <span>{facts.store.storeId}</span>}</p>
+        {view === 'hub' && <span>{facts.store.storeId}</span>}</p>}
       <time dateTime={new Date(facts.clock).toISOString()}>模拟时间 {formatSimulationTime(facts.clock)}</time>
     </header>;
   const primary = <nav className="r6-primary" aria-label={view === 'mobile' ? '门店主导航' : '工作台主导航'}>
@@ -243,24 +256,41 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
         {view === 'mobile' && <Icon size={19} aria-hidden="true" />}<span>{row.label}</span></button>;
     })}
   </nav>;
-  const secondary = (view === 'admin' ? !operationsTab && !!adminLedger : !owner || activeModule.screens[0] === 'profile') &&
+  const secondary = view !== 'admin' && (!owner || activeModule.screens[0] === 'profile') &&
     activeModule.screens.length > 1 && <nav className="fact-navigation" aria-label="模块页面">
-    {activeModule.screens.filter(key => visible(key) && (view !== 'admin' || !key.startsWith('admin'))).map(key => <button type="button" className="button subtle small" aria-pressed={chosen === key}
+    {activeModule.screens.filter(visible).map(key => <button type="button" className="button subtle small" aria-pressed={chosen === key}
       key={key} onClick={() => navigate(key)}>{screens[key]}</button>)}
   </nav>;
   const content = <>
     {secondary}
-    <div className="fact-body" key={operationsTab ? 'operations' : chosen + ledger.store.storeId}>
+    <div className="fact-body" key={adminProfile ? `profile-${adminProfile.store.storeId}` : operationsTab ? 'operations' : chosen + ledger.store.storeId}>
+      {adminProfile && <OperatingStoreProfile profile={adminProfile} activeTab={profileTab} onTab={tab => navigate(profileScreens[tab])}
+        onBack={() => navigate('adminAssets')} onPlan={openAdminPlan} onAlert={alert => {
+          const task = ledger.tasks.find(row => row.taskId === alert.taskId);
+          if (task) chooseTask(task);
+          else navigate('diagnosis');
+        }}>
+        {profileTab === 'stock' && <>
+          <nav className="fact-navigation" aria-label="模块页面">
+            {(['ledger', 'diagnosis'] as const).map(key => <button type="button" className="button subtle small" aria-pressed={chosen === key}
+              key={key} onClick={() => navigate(key)}>{screens[key]}</button>)}
+          </nav>
+          {chosen === 'ledger' ? ledgerPanel : facts.canSeeLedger ? <DiagnosisPanel ledger={ledger} facts={facts} showInternal={false} /> :
+            <p className="fact-empty">经营诊断未授权。</p>}
+        </>}
+        {profileTab === 'purchase' && (showFullTasks || facts.canSeePurchase ? <>{taskCenter}{historicalPurchases}</> :
+          <p className="fact-empty">采购与任务明细未授权。</p>)}
+      </OperatingStoreProfile>}
       {chosen === 'today' && <StoreToday state={business} ledger={ledger} products={products} now={facts.clock} execute={execute} onVerify={sku => { setQuickSku(sku); navigate('quickCount'); }} onItems={openItems}
         onTasks={chooseTask} onStock={() => { navigate('ledger'); setStockFilter('focus'); }} onCount={() => { setSelected(null); navigate('count'); }} />}
       {chosen === 'quickCount' && quickSku && <><button type="button" className="button subtle small" onClick={() => navigate('today')}>返回首页</button>
         <StoreQuickStock key={quickSku} ledger={ledger} product={products.find(product => product.skuId === quickSku)!} now={facts.clock}
           executeBatch={executeBatch} notice={notice} onReturn={() => navigate('today')} /></>}
-      {chosen === 'ledger' && ledgerPanel}
+      {!adminProfile && chosen === 'ledger' && ledgerPanel}
       {chosen === 'count' && owner && <button className="button subtle small" onClick={() => navigate('ledger')}>返回货盘</button>}
       {chosen === 'count' && <InventoryWorkbench ledger={ledger} products={products} execute={execute} selected={selected} onSelect={setSelected} now={facts.clock}
         historyOnly={historyOnly} onResume={() => setHistoryOnly(false)} />}
-      {chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
+      {!adminProfile && chosen === 'diagnosis' && <DiagnosisPanel ledger={ledger} facts={facts} />}
       {owner && ['taskMenu', 'tasks', 'campaigns'].includes(chosen) && <nav className="capsules task-perspectives" aria-label="任务视角">
         <button type="button" aria-pressed={chosen === 'taskMenu'} onClick={() => navigate('taskMenu')}>我要办的</button>
         <button type="button" aria-pressed={chosen !== 'taskMenu'} onClick={() => navigate('tasks')}>进度与订单</button>
@@ -284,9 +314,7 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
         seasonalForecasts={business.seasonalForecasts}
         drafts={drafts[draftKey]} onDrafts={next => setDrafts(current => ({ ...current, [draftKey]: next }))} notice={notice} requestConfirmation={owner ? requestConfirmation : undefined}
         execute={owner ? execute : undefined} onVerify={owner ? onVerify : undefined} onCheckout={owner ? onCheckout : undefined} onBag={owner ? openBag : undefined} />}
-      {(chosen === 'tasks' || chosen === 'campaigns') && <TaskCenter key={openTask.id ?? openTask.orderId ?? openTask.tab} ledger={ledger} state={business} initialTab={openTask.tab} taskId={openTask.id} orderId={openTask.orderId}
-        execute={owner ? execute : undefined} executeBatch={owner ? executeBatch : undefined} onVerify={owner ? onVerify : undefined}
-        limited={!showFullTasks} canSeePurchase={facts.canSeePurchase} onPurchase={owner ? openBag : undefined} requestConfirmation={owner ? requestConfirmation : undefined} />}
+      {!adminProfile && (chosen === 'tasks' || chosen === 'campaigns') && taskCenter}
       {chosen === 'profile' && <section aria-label="门店资料"><div className="fact-overview"><h2>我的门店</h2></div>
         <dl className="fact-values"><div><dt>业态与区域</dt><dd>{ledger.store.format} · {ledger.store.region}</dd></div>
           <div><dt>面积</dt><dd>{ledger.store.areaM2} ㎡</dd></div><div><dt>营业时间</dt><dd>{ledger.store.businessHours.opens}–{ledger.store.businessHours.closes}</dd></div>
@@ -300,7 +328,7 @@ export default function StoreFactView({ view, facts: selectedFacts, ledger: sele
         onStore={(id, focus) => {
           setAdminStoreId(id);
           onStore(id);
-          navigate(focus?.section ?? 'ledger');
+          navigate(focus?.section ?? 'adminStoreOverview');
           if (focus?.orderId) setOpenTask({ tab: 'purchase', orderId: focus.orderId });
           if (focus?.taskId) {
             const task = business.stores.find(row => row.store.storeId === id)?.tasks.find(row => row.taskId === focus.taskId);

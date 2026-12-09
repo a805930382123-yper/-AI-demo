@@ -3,7 +3,8 @@ import { resolveUpcomingHoliday, simulationDay } from '../domain/dates.ts';
 import { canReconsiderPlatformPlan, latestResourcePlan, matchResource } from '../domain/platform.ts';
 import { coordinatePurchase, dateAfter } from '../domain/purchasePlanning.ts';
 import { peerBenchmark } from '../domain/trialContext.ts';
-import type { Issue, PlatformMatch, PlatformPlan, PlatformResource, Product, PurchaseCalculation, PurchaseLine, Recommendation, StoreId, StoreLedger } from '../domain/types';
+import type { Evaluation, Issue, PlatformMatch, PlatformPlan, PlatformResource, Product, PromotionMetrics, PurchaseCalculation, PurchaseLine, Recommendation, StoreId, StoreLedger } from '../domain/types';
+import { selectStoreFacts } from './storeFacts.ts';
 
 const problemLabels: Record<string, string> = {
   'stock-shortage': '缺货风险', 'stock-anomaly': '账实异常', 'stock-difference': '账实差异', 'verify-stock': '库存待核验',
@@ -13,6 +14,10 @@ const problemLabels: Record<string, string> = {
 const urgencyOrder: Record<Issue['severity'], number> = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
 type PlatformAlert = {
   storeId: StoreId; kind: string; title: string; detail: string; urgency: Issue['severity']; issueId?: string; taskId?: string;
+};
+type PrivatePromotionMetrics = 'costCents' | 'grossProfitCents' | 'addedPurchaseCents' | 'receivedUnits' | 'stockAdjustmentUnits';
+type PlatformEvaluation = Omit<Evaluation, 'promotion' | 'evidenceRefs'> & {
+  promotion?: Omit<PromotionMetrics, PrivatePromotionMetrics> & Partial<Pick<PromotionMetrics, PrivatePromotionMetrics>>;
 };
 export type OperatingSegment = 'onboarding' | 'risk' | 'active' | 'dormant';
 export type OperationsWindow = 7 | 28;
@@ -151,7 +156,12 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
     }) : [];
     const settled = orders.flatMap(row => row.lines);
     return { storeId: ledger.store.storeId, tasks, orders,
-      evaluations: ledger.evaluations.filter(row => tasks.some(task => task.taskId === row.taskId)),
+      evaluations: ledger.evaluations.filter(row => tasks.some(task => task.taskId === row.taskId)).map<PlatformEvaluation>(
+        ({ evidenceRefs: _, promotion, ...evaluation }) => {
+          if (!promotion || canSeePurchase) return { ...evaluation, ...(promotion && { promotion }) };
+          const { costCents, grossProfitCents, addedPurchaseCents, receivedUnits, stockAdjustmentUnits, ...shared } = promotion;
+          return { ...evaluation, promotion: shared };
+        }),
       draftCents: cartLines.reduce((sum, row) => sum + row.amountCents, 0),
       confirmedCents: settled.reduce((sum, row) => sum + Math.round(row.packPriceCents * (row.units - row.cancelledUnits) / row.packSize), 0),
       receivedCents: settled.reduce((sum, row) => sum + Math.round(row.packPriceCents * row.receivedUnits / row.packSize), 0),
@@ -262,4 +272,67 @@ export function platformOverview(state: BusinessState, windowDays: OperationsWin
     purchaseDemand, pendingDemandCents: purchaseDemand.reduce((sum, row) => sum + row.purchase.amountCents, 0),
     followUpStores: stores.filter(row => row.followUp).length, followUpItems: alerts.length,
     stores, problems, alerts, problemDistribution, funnel, plans, latestPlan };
+}
+
+export function selectOperatingStoreProfile(state: BusinessState, storeId: StoreId) {
+  const ledger = state.stores.find(row => row.store.storeId === storeId);
+  if (!ledger?.store.authorization.length) return null;
+  const { name, region, format, areaM2, businessHours, authorization, constraints, dataSources } = ledger.store;
+  const access = {
+    ledger: authorization.includes('ledger'), operations: authorization.includes('operations'),
+    purchase: authorization.includes('purchase'), onboarding: authorization.includes('onboarding'),
+  };
+  const facts = selectStoreFacts(state, storeId, 'admin');
+  const overview = platformOverview(state, 28);
+  const segment = overview.stores.find(row => row.storeId === storeId)!.segment;
+  const alerts = overview.alerts.filter(row => row.storeId === storeId);
+  const operated = facts.rows.filter(row => row.status === 'active' || row.status === 'trial');
+  const covered = operated.filter(row => row.salesDays === 28 && row.salesUnits !== null);
+  const topSellers = covered.length ? covered.flatMap(row => {
+    const { skuId, name, retailUnit } = row.product;
+    return row.salesUnits! > 0 ? [{ skuId, name, retailUnit, units: row.salesUnits! }] : [];
+  }).sort((a, b) => b.units - a.units).slice(0, 3) : null;
+  const firstDay = dateAfter(simulationDay(state.clock.now), -27);
+  const signalCounts = new Map<string, number>();
+  if (access.operations && access.ledger) {
+    for (const signal of ledger.demandSignals) {
+      if (!signal.confirmed || signal.observedAt > state.clock.now || simulationDay(signal.observedAt) < firstDay) continue;
+      signalCounts.set(signal.categoryId, (signalCounts.get(signal.categoryId) ?? 0) + 1);
+    }
+  }
+  const portrait = access.ledger ? { topSellers, salesCoverage: { covered: covered.length, total: facts.assortmentCount },
+    slowStock: alerts.filter(row => row.kind === 'slow-stock'),
+    shortages: alerts.filter(row => row.kind === 'stock-shortage' || row.kind === 'shelf-gap'),
+    demandSignals: access.operations ? [...signalCounts].map(([categoryId, count]) => ({ categoryId, count })) : null,
+  } : null;
+  const firstTrial = access.operations && access.purchase ? ledger.memories.filter(row => row.status === 'active' &&
+    row.scope === 'first_trial' && row.key === 'max_packs' && row.confirmedAt !== undefined &&
+    (row.expiresAt === undefined || row.expiresAt > state.clock.now) && typeof row.value === 'number' && Number.isSafeInteger(row.value) && row.value >= 0)
+    .sort((a, b) => b.priority - a.priority || b.version - a.version)[0] : undefined;
+  const habits = access.operations ? { coverageDays: constraints.coverageDays, ...(access.purchase && {
+    purchaseBudgetCents: constraints.purchaseBudgetCents, trialBudgetCents: constraints.trialBudgetCents, trialCapacity: constraints.trialCapacity,
+    firstTrialMaxPacks: typeof firstTrial?.value === 'number' ? firstTrial.value : null,
+  }) } : null;
+  const activities = access.operations && access.ledger ? [...state.plans].reverse().flatMap(plan => {
+    if (!plan.responses.some(row => row.storeId === storeId)) return [];
+    const metrics = planFunnel(state, plan);
+    const response = metrics.responses.find(row => row.storeId === storeId)!;
+    const detail = metrics.details.find(row => row.storeId === storeId)!;
+    const resource = state.resources.find(row => row.resourceId === plan.resourceId)!;
+    const retailUnit = state.products.find(row => row.skuId === plan.skuIds[0])?.retailUnit ?? null;
+    return [{ planId: plan.planId, revision: plan.revision, name: resource.name, start: plan.start, end: plan.end, planStatus: plan.status,
+      responseStatus: response.status, reason: response.reason, retailUnit, tasks: detail.tasks.map(({ taskId, type, status }) => ({ taskId, type, status })),
+      evaluations: detail.evaluations.filter(row => row.status === 'evaluated') }];
+  }) : null;
+  return { store: { storeId, name, region, format, areaM2, businessHours }, access, segment,
+    dataSources: dataSources.filter(source => source === 'purchase' ? access.purchase : access.ledger),
+    assortmentComplete: access.ledger || access.onboarding ? ledger.assortmentComplete : null,
+    summary: {
+      stockCoverage: facts.effectiveCount === null ? null : { effectiveCount: facts.effectiveCount, assortmentCount: facts.assortmentCount },
+      alertCount: access.ledger || (access.operations && access.purchase) ? alerts.length : null,
+      activityCount: activities?.length ?? null,
+      reviewedCount: activities?.reduce((sum, activity) => sum + activity.evaluations.length, 0) ?? null,
+      purchaseCents: access.purchase ? overview.orderDetails.filter(row => row.storeId === storeId).reduce((sum, row) => sum + row.amountCents, 0) : null,
+    },
+    alerts, portrait, habits, activities };
 }

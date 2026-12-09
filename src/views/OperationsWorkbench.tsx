@@ -551,14 +551,12 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
             <div><dt>库存变化</dt><dd>{result.startingUnits} → {result.endingUnits} {product.retailUnit}</dd></div>
             <div><dt>库存减少比例</dt><dd>{result.inventoryDecreaseRate === null ? '—' : percent.format(result.inventoryDecreaseRate)}</dd></div>
             <div><dt>销售额</dt><dd>{money(result.revenueCents)}</dd></div>
-            {store.authorization.includes('purchase') && <>
-              <div><dt>已售商品成本</dt><dd>{money(result.costCents)}</dd></div>
-              <div><dt>已售毛利</dt><dd>{money(result.grossProfitCents)}</dd></div>
-              <div><dt>新增采购</dt><dd>{money(result.addedPurchaseCents)}</dd></div>
-            </>}
+            {result.costCents !== undefined && <div><dt>已售商品成本</dt><dd>{money(result.costCents)}</dd></div>}
+            {result.grossProfitCents !== undefined && <div><dt>已售毛利</dt><dd>{money(result.grossProfitCents)}</dd></div>}
+            {result.addedPurchaseCents !== undefined && <div><dt>新增采购</dt><dd>{money(result.addedPurchaseCents)}</dd></div>}
           </dl>
-          {result.receivedUnits !== 0 && <p className="ops-muted">观察期入库 {result.receivedUnits} {product.retailUnit}</p>}
-          {result.stockAdjustmentUnits !== 0 && <p className="ops-muted">观察期另有库存调整 {result.stockAdjustmentUnits > 0 && '+'}{result.stockAdjustmentUnits} {product.retailUnit}</p>}
+          {!!result.receivedUnits && <p className="ops-muted">观察期入库 {result.receivedUnits} {product.retailUnit}</p>}
+          {!!result.stockAdjustmentUnits && <p className="ops-muted">观察期另有库存调整 {result.stockAdjustmentUnits > 0 && '+'}{result.stockAdjustmentUnits} {product.retailUnit}</p>}
         </article>)}
       </section>}
     </>}

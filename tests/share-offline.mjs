@@ -23,7 +23,7 @@ test('the standalone HTML works offline and restores a simulated order after ref
   browser = await chromium.launch({ channel, headless: true });
   t.diagnostic(`Chromium ${browser.version()} (${channel ?? 'Playwright Chromium'})`);
 
-  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 880 } });
+  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(6000);
   const errors = [];
   const requests = [];
@@ -88,11 +88,27 @@ test('the standalone HTML works offline and restores a simulated order after ref
     await click(page, view);
     await workbench.getByRole('button', { name: overview, exact: true }).waitFor();
   }
+  const metrics = page.getByLabel('平台运营指标');
+  assert.match(await metrics.getByRole('button', { name: /^接入门店/ }).textContent(), /3 家/);
+  assert.match(await metrics.getByRole('button', { name: /^AI 关联订货额/ }).textContent(), /¥108/);
+  await click(workbench, '门店资产');
+  await click(page.locator('[data-asset-store="STORE-001"]'), '查看门店档案');
+  const archive = page.getByRole('region', { name: '门店经营档案' });
+  assert.match(await archive.textContent(), /幸福里社区便利店/);
+  await click(archive.getByRole('navigation', { name: '门店档案标签' }), '经营习惯');
+  assert.match(await archive.textContent(), /¥800/);
+  await click(page, '‹ 返回门店列表');
+  assert.equal(await page.locator('[data-asset-store]').count(), 3);
   await click(page, '演示工具');
   await page.getByLabel('演示检查点', { exact: true }).selectOption('platform-trial');
   page.once('dialog', dialog => dialog.accept());
   await click(page, '加载检查点');
   assert.match(await page.getByRole('region', { name: '发布前核对' }).textContent(), /售罄率至少\s*70%/);
+  const planId = await page.locator('article[data-plan-id]').getAttribute('data-plan-id');
+  await click(page, '‹ 返回计划列表');
+  const row = page.getByRole('table', { name: '计划列表' }).locator(`[data-plan-row="${planId}"]`);
+  await click(row, '查看详情');
+  assert.equal(await page.locator('article[data-plan-id]').getAttribute('data-plan-id'), planId);
 
   assert.ok(requests.length > 0);
   assert.deepEqual(requests.filter(request => request !== url && !request.startsWith('data:')), []);

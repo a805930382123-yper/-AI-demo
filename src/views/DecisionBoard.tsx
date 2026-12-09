@@ -361,9 +361,9 @@ function PurchaseList({ source, ledger, products, recommendations, now, seasonal
   </section>;
 }
 
-export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = false, onFailure, overBudget = false, holidayName, requestConfirmation }: {
+export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = false, onFailure, overBudget = false, holidayName, requestConfirmation, showInternal = !execute }: {
   ledger: StoreLedger; products: Product[]; execute?: ExecuteCommand; onCheckout?: (cartId: string) => void; activeOnly?: boolean; onFailure?: () => void;
-  overBudget?: boolean; holidayName?: string; requestConfirmation?: RequestStoreConfirmation;
+  overBudget?: boolean; holidayName?: string; requestConfirmation?: RequestStoreConfirmation; showInternal?: boolean;
 }) {
   const carts = activeOnly ? ledger.carts.filter(cartNeedsAction) : ledger.carts;
   return <section aria-label="采购清单">
@@ -391,14 +391,14 @@ export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = 
             {sourceParts.length > 0 && <p>{sourceParts.map(([source, packs]) => `${source === 'holiday' && holidayName ? holidayName + '追加' : purchaseSourceNames[source]} ${packs} 箱`).join(' + ')}
               {sourceParts.length > 1 && ` = ${line.orderPacks} 箱`}</p>}
             {line.recommendedPacks > line.orderPacks && <p className="r3-warning">还有 {line.recommendedPacks - line.orderPacks} 箱需求未安排</p>}
-            {line.planId && <p data-plan-id={line.planId}>彩华商业推广{!execute && ` · ${line.planId} · v${line.planRevision}`}</p>}
+            {line.planId && <p data-plan-id={line.planId}>彩华商业推广{showInternal && ` · ${line.planId} · v${line.planRevision}`}</p>}
             {execute && !line.sourcePacks && cart.status === 'editing' && <Quantity item={{ name: product.name, unit: '箱' }} qty={line.orderPacks} minimum={0} maximum={9999} update={packs => {
               if (packs !== line.orderPacks) edit(packs);
             }} />}
             {execute && !line.sourcePacks && cart.status === 'editing' && line.orderPacks > 0 && <button type="button" className="button subtle small" onClick={() => edit(0)}>移出商品</button>}
             {execute && cart.status === 'editing' && ledger.purchasePauses.some(pause => pause.skuId === line.skuId) &&
               <label className="r2-check"><input type="checkbox" checked={cart.pauseExceptions.includes(line.skuId)} onChange={event => edit(line.orderPacks, event.target.checked)} />本次采购确认暂停例外</label>}
-            {!activeOnly && <Quote line={line} product={product} />}
+            {!activeOnly && (execute || showInternal) && <Quote line={line} product={product} />}
           </div>;
         })}
         {execute && <div className="r2-tabs">
@@ -416,10 +416,10 @@ export function CartPanel({ ledger, products, execute, onCheckout, activeOnly = 
         </div>}
         {cartNeedsAction(cart) && <p>这份清单将在悦合集提交后计入在途。</p>}
         {cart.status === 'handed-off' && ledger.orders.filter(row => row.cartId === cart.cartId).map(order =>
-          <p key={order.orderId} data-order-id={order.orderId}>{execute ? '已下单' : `订单 ${order.orderId}`} · 计划 {formatSimulationTime(order.expectedAt)} 到货</p>)}
+          <p key={order.orderId} data-order-id={order.orderId}>{showInternal ? `订单 ${order.orderId}` : '已下单'} · 计划 {formatSimulationTime(order.expectedAt)} 到货</p>)}
       </article>;
     })}
-    {!execute && ledger.tasks.length > 0 && <details className="r3-history"><summary>已确认经营任务</summary>
+    {showInternal && ledger.tasks.length > 0 && <details className="r3-history"><summary>已确认经营任务</summary>
       {ledger.tasks.map(task => <div key={task.taskId} className="r3-record" data-task-type={task.type}>
         <strong>{task.type === 'pause-review' ? '暂停进货复核' : task.type === 'purchase' ? '采购确认' : task.type === 'shelf-transfer' ? '从后仓补架' : '现场核对'}</strong>
         <p>{task.status === 'pending' ? '待执行' : task.status === 'waiting' ? '等待履约' : task.status === 'cancelled' ? '已取消' : '已记录'} · {formatSimulationTime(task.dueAt)}</p>

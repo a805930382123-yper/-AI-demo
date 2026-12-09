@@ -9,25 +9,28 @@ const statuses: Record<Issue['status'], string> = {
   pending: '待核实', confirmed: '已确认', working: '处理中', 'follow-up': '待复核', resolved: '已解决', excluded: '已排除',
 };
 
-function IssueCard({ issue, onVerify, owner }: { issue: Issue; onVerify?: (skuId: SkuId) => void; owner?: boolean }) {
+function IssueCard({ issue, onVerify, owner, showInternal }: {
+  issue: Issue; onVerify?: (skuId: SkuId) => void; owner?: boolean; showInternal: boolean;
+}) {
   const title = <><strong>{issue.title}</strong><small>{statuses[issue.status]}</small></>;
   const content = <>
     <div className="fact-values">
-      <p>{owner ? issue.detail.replace('ERP 账面', '系统记录').replace('POS 数据', '销售记录') : issue.detail}</p>
-      {!owner && <small>问题编号 {issue.issueId}</small>}
-      {!owner && issue.evidenceRefs.length > 0 && <small>关联证据 {new Set(issue.evidenceRefs).size} 条</small>}
+      <p>{showInternal ? issue.detail : issue.detail.replace('ERP 账面', '系统记录').replace('POS 数据', '销售记录')}</p>
+      {showInternal && <small>问题编号 {issue.issueId}</small>}
+      {showInternal && issue.evidenceRefs.length > 0 && <small>关联证据 {new Set(issue.evidenceRefs).size} 条</small>}
       {onVerify && issue.skuId && issue.status === 'pending' &&
         <button className="button secondary small" onClick={() => onVerify(issue.skuId!)}>去核对库存</button>}
     </div>
   </>;
-  return owner ? <StoreDisclosure className="fact-row r2-issue stock-item" data-issue-id={issue.issueId} title={title} defaultOpen>{content}</StoreDisclosure> :
+  return !showInternal ? <StoreDisclosure className={owner ? 'fact-row r2-issue stock-item' : 'fact-row r2-issue'}
+    data-issue-id={issue.issueId} title={title} defaultOpen={owner}>{content}</StoreDisclosure> :
     <details className="fact-row r2-issue" data-issue-id={issue.issueId}><summary>{title}</summary>{content}</details>;
 }
 
-export function DiagnosisPanel({ ledger, facts, onVerify, initialArea, embeddedView, onAreaChange, onAreaCount }: {
+export function DiagnosisPanel({ ledger, facts, onVerify, initialArea, embeddedView, onAreaChange, onAreaCount, showInternal = !embeddedView }: {
   ledger: StoreLedger; facts: ReturnType<typeof selectStoreFacts>; onVerify?: (skuId: SkuId) => void;
   initialArea?: LocationId | ''; embeddedView?: DiagnosisView; onAreaChange?: (locationId: LocationId | '') => void;
-  onAreaCount?: (locationId: LocationId) => void;
+  onAreaCount?: (locationId: LocationId) => void; showInternal?: boolean;
 }) {
   const [view, setView] = useState<DiagnosisView>(initialArea === undefined ? 'focus' : 'area');
   const [area, setArea] = useState<LocationId | ''>(initialArea ?? '');
@@ -58,6 +61,6 @@ export function DiagnosisPanel({ ledger, facts, onVerify, initialArea, embeddedV
       {facts.effectiveCount !== facts.assortmentCount && <p>当前可分析已核实部分。其余商品的总库存、全店金额和周转待核实。</p>}
     </div>}
     {!issues.length && <p className="fact-empty">{activeView === 'area' && !ledger.locations.length ? '暂无已核实区域。' : '这里没有待处理的异常。'}</p>}
-    {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} owner={Boolean(embeddedView)} />)}
+    {issues.map(issue => <IssueCard key={issue.issueId} issue={issue} onVerify={onVerify} owner={Boolean(embeddedView)} showInternal={showInternal} />)}
   </section>;
 }
