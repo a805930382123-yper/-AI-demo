@@ -1,7 +1,20 @@
 import type { BusinessState } from '../domain/businessState';
 import { simulationDay } from '../domain/dates.ts';
 import { canReconsiderPlatformPlan, latestResourcePlan } from '../domain/platform.ts';
-import type { PlatformMatch, PlatformPlan, PlatformResource, PurchaseLine, StoreLedger } from '../domain/types';
+import { coordinatePurchase, dateAfter } from '../domain/purchasePlanning.ts';
+import type { Issue, PlatformMatch, PlatformPlan, PlatformResource, PurchaseCalculation, PurchaseLine, Recommendation, StoreId, StoreLedger } from '../domain/types';
+
+const problemLabels: Record<string, string> = {
+  'stock-shortage': '缺货风险', 'stock-anomaly': '账实异常', 'stock-difference': '账实差异', 'verify-stock': '库存待核验',
+  'missing-data': '数据待补全', 'shelf-gap': '货架缺货', 'expiring-batch': '临期批次', 'expired-batch': '已过期批次',
+  'slow-stock': '慢销积压', 'task-due': '到期跟进',
+};
+const urgencyOrder: Record<Issue['severity'], number> = { urgent: 0, today: 1, plan: 2, opportunity: 3 };
+type PlatformAlert = {
+  storeId: StoreId; kind: string; title: string; detail: string; urgency: Issue['severity']; issueId?: string; taskId?: string;
+};
+export type OperatingSegment = 'onboarding' | 'risk' | 'active' | 'dormant';
+export type OperationsWindow = 7 | 28;
 
 export function platformStorePlans(state: BusinessState, ledger: StoreLedger) {
   if (!ledger.store.authorization.includes('operations')) return [];
@@ -35,8 +48,13 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
   const requiresPurchase = state.resources.some(resource => resource.resourceId === plan.resourceId && resource.initialPacks);
   const matches = plan.matches.filter(row => row.status === 'eligible' && ledgers.some(ledger => ledger.store.storeId === row.storeId &&
     (!requiresPurchase || ledger.store.authorization.includes('purchase'))));
-  const responses = plan.responses.filter(row => ledgers.some(ledger => ledger.store.storeId === row.storeId));
-  const viewed = responses.filter(row => row.viewedEventId).length;
+  const latestResponses = new Map<StoreId, PlatformPlan['responses'][number]>();
+  for (const response of plan.responses) {
+    const previous = latestResponses.get(response.storeId);
+    if (!previous || response.occurredAt >= previous.occurredAt) latestResponses.set(response.storeId, response);
+  }
+  const responses = [...latestResponses.values()].filter(row => ledgers.some(ledger => ledger.store.storeId === row.storeId));
+  const viewed = responses.filter(row => row.status !== 'unseen').length;
   const accepted = responses.filter(row => row.status === 'accepted').length;
   const declined = responses.filter(row => row.status === 'declined').length;
   const pendingDecision = responses.filter(row => row.status === 'viewed').length;
@@ -45,8 +63,11 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
     const canSeePurchase = ledger.store.authorization.includes('purchase');
     const tasks = ledger.tasks.filter(task => (canSeePurchase || task.type !== 'trial') && task.payload.planId === plan.planId && task.payload.planRevision === plan.revision);
     const cartLines = canSeePurchase ? ledger.carts.filter(row => ['editing', 'review', 'confirmed'].includes(row.status)).flatMap(row => row.lines.filter(isLinked)) : [];
-    const orders = canSeePurchase ? ledger.orders.filter(row => row.lines.some(isLinked)) : [];
-    const settled = orders.flatMap(row => row.lines.filter(isLinked));
+    const orders = canSeePurchase ? ledger.orders.flatMap(row => {
+      const lines = row.lines.filter(isLinked);
+      return lines.length ? [{ ...row, lines }] : [];
+    }) : [];
+    const settled = orders.flatMap(row => row.lines);
     return { storeId: ledger.store.storeId, tasks, orders,
       evaluations: ledger.evaluations.filter(row => tasks.some(task => task.taskId === row.taskId)),
       draftCents: cartLines.reduce((sum, row) => sum + row.amountCents, 0),
@@ -56,6 +77,7 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
   });
   return { eligible: matches.length, reached: responses.length, viewed, accepted, declined, pendingDecision,
     started: details.filter(row => row.tasks.some(task => task.status === 'working' || task.status === 'completed')).length,
+    completed: details.filter(row => row.tasks.some(task => task.status === 'completed')).length,
     reviewed: details.filter(row => row.evaluations.some(evaluation => evaluation.status === 'evaluated')).length,
     acceptanceRate: viewed ? accepted / viewed : null, details, responses,
     draftCents: details.reduce((sum, row) => sum + row.draftCents, 0),
@@ -64,14 +86,98 @@ export function planFunnel(state: BusinessState, plan: PlatformPlan) {
   };
 }
 
-export function platformOverview(state: BusinessState) {
+export function platformOverview(state: BusinessState, windowDays: OperationsWindow = 7) {
+  const now = state.clock.now;
+  const today = simulationDay(now);
+  const firstDay = dateAfter(today, 1 - windowDays);
+  const inWindow = (time: number) => time <= now && simulationDay(time) >= firstDay;
   const authorized = state.stores.filter(row => row.store.authorization.length);
-  const active = authorized.filter(row => row.store.authorization.includes('operations') && state.events.some(event =>
-    'storeId' in event && event.storeId === row.store.storeId && event.actor === 'owner'));
-  const problems = authorized.filter(row => row.store.authorization.includes('ledger')).flatMap(row => row.issues).filter(row => row.status !== 'resolved' && row.status !== 'excluded');
-  return { connected: authorized.length, active: active.length, problems, samples: state.peerSamples.length,
-    ready: authorized.filter(row => row.store.authorization.includes('ledger') && row.assortmentComplete && row.inventory.some(item => item.total.quality === 'effective')).length,
-    purchaseDemand: authorized.filter(row => row.store.authorization.includes('purchase') && row.store.authorization.includes('ledger'))
-      .flatMap(row => row.recommendations).filter(row => row.status === 'pending' && row.purchase && !row.payload.planId),
-  };
+  const ledgerAuthorized = authorized.filter(row => row.store.authorization.includes('ledger'));
+  const problems = ledgerAuthorized.flatMap(row => row.issues).filter(issue =>
+    issue.status !== 'resolved' && issue.status !== 'excluded' && issue.severity !== 'opportunity');
+  const alerts: PlatformAlert[] = problems.map(({ storeId, type, title, detail, severity, issueId }) =>
+    ({ storeId, kind: type, title, detail, urgency: severity, issueId }));
+  for (const ledger of authorized) {
+    const { storeId, authorization } = ledger.store;
+    if (!authorization.includes('operations')) continue;
+    for (const task of ledger.tasks) {
+      if (!['pending', 'working', 'waiting'].includes(task.status) || task.dueAt > now ||
+        (['purchase', 'trial'].includes(task.type) ? !authorization.includes('purchase') : !authorization.includes('ledger')) ||
+        task.linkedIssueIds.some(issueId => problems.some(issue => issue.issueId === issueId))) continue;
+      const product = state.products.find(row => row.skuId === task.payload.skuId);
+      alerts.push({ storeId, kind: 'task-due', title: product ? `${product.name}待跟进` : '门店任务待跟进',
+        detail: `已到跟进日期 ${simulationDay(task.dueAt)}`, urgency: 'today', taskId: task.taskId });
+    }
+  }
+  alerts.sort((a, b) => urgencyOrder[a.urgency] - urgencyOrder[b.urgency]);
+  const problemDistribution = [...new Set(alerts.map(row => row.kind))].map(type => {
+    const entries = alerts.filter(row => row.kind === type);
+    return { type, label: problemLabels[type] ?? '其他经营问题', items: entries.length,
+      stores: new Set(entries.map(row => row.storeId)).size };
+  }).sort((a, b) => b.items - a.items);
+
+  const ready = ledgerAuthorized.filter(row => row.assortmentComplete && row.inventory.some(item => item.total.quality === 'effective'));
+  const latest = state.resources.flatMap(resource => {
+    const plan = latestResourcePlan(state.plans, resource.resourceId);
+    return plan ? [plan] : [];
+  });
+  const plans = latest.filter(plan => ['published', 'running', 'ended', 'expired'].includes(plan.status) &&
+    plan.start <= today && (plan.start >= firstDay || plan.end >= today));
+  const latestPlan = [...state.plans].reverse().find(plan => latest.includes(plan));
+  const planHistory = [...state.plans].reverse().filter(plan => latest.some(current => current.planId === plan.planId));
+  const funnel = { reached: 0, viewed: 0, accepted: 0, started: 0, completed: 0, reviewed: 0, declined: 0, pendingDecision: 0 };
+  for (const plan of plans) {
+    const metrics = planFunnel(state, plan);
+    for (const key of Object.keys(funnel) as (keyof typeof funnel)[]) funnel[key] += metrics[key];
+  }
+
+  const stores = authorized.map(ledger => {
+    const { storeId, authorization } = ledger.store;
+    const canSeeOperations = authorization.includes('operations');
+    const canSeeLedger = authorization.includes('ledger');
+    const active = canSeeOperations && state.events.some(event =>
+      'storeId' in event && event.storeId === storeId && event.actor === 'owner' && inWindow(event.occurredAt));
+    const alertCount = alerts.filter(row => row.storeId === storeId).length;
+    const onboarding = (canSeeLedger && !ready.includes(ledger)) || (authorization.includes('onboarding') && !ledger.assortmentComplete);
+    const segment: OperatingSegment = onboarding ? 'onboarding' : alertCount ? 'risk' : active ? 'active' : 'dormant';
+    const activity = canSeeOperations && canSeeLedger ? planHistory.flatMap(plan => [...plan.responses].reverse()
+      .filter(response => response.storeId === storeId).map(response => ({ plan, response })))
+      .sort((a, b) => b.response.occurredAt - a.response.occurredAt).at(0) : undefined;
+    const resource = activity && state.resources.find(row => row.resourceId === activity.plan.resourceId);
+    const latestActivity = activity && resource ? { planId: activity.plan.planId, revision: activity.plan.revision, name: resource.name,
+      status: activity.response.status } : undefined;
+    return { storeId, segment, active, alertCount, followUp: alertCount > 0, latestActivity };
+  });
+
+  const purchasing = authorized.filter(row => row.store.authorization.includes('purchase'));
+  const orderDetails = purchasing.flatMap(ledger => ledger.orders.flatMap(order => {
+    if (order.channel !== 'platform' || order.status === 'cancelled' || !order.cartId || !inWindow(order.confirmedAt)) return [];
+    const cart = ledger.carts.find(row => row.cartId === order.cartId && row.status === 'handed-off');
+    if (!cart) return [];
+    const linked = ledger.recommendations.filter(row => cart.linkedRecommendationIds.includes(row.recommendationId) && row.purchase &&
+      row.status === 'task-created' && row.decision && row.decision.at < row.validUntil);
+    const lines = order.lines.filter(line => line.units > line.cancelledUnits && linked.some(rec => rec.skuId === line.skuId));
+    if (!lines.length) return [];
+    return [{ storeId: ledger.store.storeId, orderId: order.orderId, confirmedAt: order.confirmedAt, status: order.status, lines,
+      amountCents: lines.reduce((total, line) => total + Math.round((line.units - line.cancelledUnits) / line.packSize * line.packPriceCents), 0) }];
+  })).sort((a, b) => b.confirmedAt - a.confirmedAt);
+  const purchaseDemand = purchasing.filter(ledger => ledger.store.authorization.includes('ledger')).flatMap(ledger => {
+    const pending = ledger.recommendations.filter((row): row is Recommendation & { purchase: PurchaseCalculation } =>
+      row.status === 'pending' && row.validUntil > now && row.confidence !== 'pending' && !row.payload.planId &&
+      ['replenish', 'holiday', 'trial'].includes(row.type) && !!row.purchase && row.purchase.recommendedPacks > 0);
+    return [...new Set(pending.map(row => row.skuId))].map(skuId => {
+      const choices = pending.filter(row => row.skuId === skuId);
+      const representative = choices.find(row => row.type === 'holiday') ?? choices[0];
+      if (choices.length === 1 || representative.type === 'trial') return representative;
+      const product = state.products.find(row => row.skuId === skuId)!;
+      const purchase = coordinatePurchase(ledger, product, choices.filter(row => row.type !== 'trial').flatMap(row => row.purchase.demand), now);
+      return { ...representative, purchase };
+    });
+  });
+  return { connected: authorized.length, active: stores.filter(row => row.active).length, samples: state.peerSamples.length, ready: ready.length,
+    acceptanceRate: funnel.viewed ? funnel.accepted / funnel.viewed : null,
+    orderDetails, confirmedOrderCents: orderDetails.reduce((sum, row) => sum + row.amountCents, 0),
+    purchaseDemand, pendingDemandCents: purchaseDemand.reduce((sum, row) => sum + row.purchase.amountCents, 0),
+    followUpStores: stores.filter(row => row.followUp).length, followUpItems: alerts.length,
+    stores, problems, alerts, problemDistribution, funnel, plans, latestPlan };
 }
