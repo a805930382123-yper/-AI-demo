@@ -12,7 +12,7 @@ export function latestResourcePlan(plans: PlatformPlan[], resourceId: string) {
   return family && [...plans].reverse().find(plan => plan.planId === family.planId);
 }
 
-export function matchResource(state: BusinessState, resource: PlatformResource): PlatformMatch[] {
+export function matchResource(state: BusinessState, resource: PlatformResource, legacyPromotion = false): PlatformMatch[] {
   const today = simulationDay(state.clock.now);
   const product = state.products.find(row => row.skuId === resource.skuIds[0]);
   return state.stores.map(ledger => {
@@ -31,9 +31,14 @@ export function matchResource(state: BusinessState, resource: PlatformResource):
     const operated = assortment?.status === 'active' || assortment?.status === 'trial';
     if (!resource.initialPacks) {
       const stock = ledger.inventory.find(row => row.skuId === product.skuId)?.total;
-      return operated && stock?.quality === 'effective' && (stock.quantity ?? 0) > 0
-        ? result('eligible', '在售商品有实盘库存，可预览 P2 促销与陈列活动。', [stock.eventId])
-        : result('pending', '先核验在售状态和可用于活动的实盘库存。');
+      if (!operated || stock?.quality !== 'effective' || stock.quantity === null || stock.quantity <= 0) {
+        return result('pending', '先核验在售状态和可用于活动的实盘库存。');
+      }
+      if (legacyPromotion) return result('eligible', '在售商品有实盘库存，可预览 P2 促销与陈列活动。', [stock.eventId]);
+      const slow = ledger.issues.find(issue => issue.type === 'slow-stock' && issue.skuId === product.skuId &&
+        issue.status !== 'resolved' && issue.status !== 'excluded');
+      if (!slow) return result('excluded', '暂无已记录的慢销积压，暂不安排库存优化活动。', [stock.eventId]);
+      return result('eligible', `${slow.detail} 可安排促销与陈列活动。`, [...new Set([stock.eventId, ...slow.evidenceRefs])]);
     }
     if (operated) return result('excluded', '门店已经营该商品。');
     if (assortment?.status === 'unknown' || assortment?.status === 'historical') return result('pending', '该商品在售状态待核验。');
@@ -53,14 +58,14 @@ export function matchResource(state: BusinessState, resource: PlatformResource):
   });
 }
 
-export function canReconsiderPlatformPlan(state: BusinessState, plan: Pick<PlatformPlan, 'planId' | 'revision' | 'resourceId'>, storeId: StoreId) {
+export function canReconsiderPlatformPlan(state: BusinessState, plan: Pick<PlatformPlan, 'planId' | 'revision' | 'resourceId'>, storeId: StoreId, restoreHistory = false) {
   const current = latestResourcePlan(state.plans, plan.resourceId);
   const today = simulationDay(state.clock.now);
   if (!current || current.planId !== plan.planId || current.revision !== plan.revision || current.status !== 'published' ||
     today < current.start || today > current.end || !current.responses.some(row => row.storeId === storeId && row.status === 'declined')) return false;
   const ledger = state.stores.find(row => row.store.storeId === storeId);
   const resource = state.resources.find(row => row.resourceId === plan.resourceId);
-  if (!ledger || !resource || !matchResource(state, resource).some(row => row.storeId === storeId && row.status === 'eligible')) return false;
+  if (!ledger || !resource || !matchResource(state, resource, restoreHistory).some(row => row.storeId === storeId && row.status === 'eligible')) return false;
   const ordered = ledger.orders.some(order => order.lines.some(line =>
     (line.planId === current.planId && line.planRevision === current.revision) ||
     (line.trial && current.skuIds.includes(line.skuId) && order.status !== 'cancelled' && line.units > line.cancelledUnits)));
@@ -99,6 +104,12 @@ export function changePlatform(state: BusinessState, command: PlatformCommand, e
     if (current.status !== 'draft') return { reason: '该版本已发布或撤回。' };
     const matches = matchResource(state, resource);
     const targetStores = [...new Set(command.targetStores)];
+    if (restoreHistory && resource.expansion === 'P2') {
+      for (const previous of matchResource(state, resource, true)) {
+        const index = matches.findIndex(row => row.storeId === previous.storeId);
+        if (targetStores.includes(previous.storeId) && matches[index].status !== 'eligible' && previous.status === 'eligible') matches[index] = previous;
+      }
+    }
     if (!targetStores.length || targetStores.some(id => !matches.some(row => row.storeId === id && row.status === 'eligible'))) {
       return { reason: '仅可发布给当前适配并已授权的门店。' };
     }
@@ -124,12 +135,15 @@ export function changePlatform(state: BusinessState, command: PlatformCommand, e
     return save({ ...current, responses: current.responses.map(row => row === response ? { ...row, reason } : row) });
   }
   if (command.action === 'reconsider') {
-    return canReconsiderPlatformPlan(state, current, command.storeId) ? save(respond('viewed')) : { reason: '该活动当前无法重新考虑。' };
+    return canReconsiderPlatformPlan(state, current, command.storeId, restoreHistory) ? save(respond('viewed')) : { reason: '该活动当前无法重新考虑。' };
   }
   if (response.status !== 'viewed') return { reason: '请先查看计划，并在待决定状态下响应。' };
   if (command.action === 'decline') return save(respond('declined', reason));
 
-  const match = matchResource(state, resource).find(row => row.storeId === command.storeId)!;
+  let match = matchResource(state, resource).find(row => row.storeId === command.storeId)!;
+  if (restoreHistory && resource.expansion === 'P2' && match.status !== 'eligible') {
+    match = matchResource(state, resource, true).find(row => row.storeId === command.storeId)!;
+  }
   if (match.status !== 'eligible') return { reason: match.reason };
   const skuId = current.skuIds[0];
   const planRef = `${current.planId}/${current.revision}`;

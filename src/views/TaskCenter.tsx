@@ -10,7 +10,7 @@ import { CartPanel, ResumePurchaseButton } from './DecisionBoard';
 import type { ExecuteCommand } from './InventoryWorkbench';
 import { StoreDisclosure } from './StoreDisclosure';
 import type { RequestStoreConfirmation } from './StoreDialog';
-import { StoreCampaigns, TrialReviews } from './StoreLearning';
+import { PromotionReviews, StoreCampaigns, TrialReviews } from './StoreLearning';
 import { platformStorePlans } from '../selectors/operations';
 import type { ExecuteBatch } from './StoreQuickStock';
 import './task-center.css';
@@ -21,7 +21,7 @@ const taskStages = { pending: '待处理', ongoing: '进行中', done: '已完�
 const orderLabels: Record<Order['status'], string> = { confirmed: '等待配送', shipping: '配送中', partial: '已收部分商品', completed: '已全部收货', cancelled: '已取消', exception: '缺货待补' };
 const taskLabels: Record<Task['status'], string> = { pending: '待执行', working: '进行中', completed: '已完成', waiting: '等待前置条件', failed: '失败', cancelled: '已取消' };
 const taskNames: Record<string, string> = { purchase: '采购确认', verification: '库存核验', 'shelf-transfer': '从后仓补架', 'pause-review': '暂停进货复核',
-  trial: '新品试卖', promotion: '彩华推广活动', expiry: '临期核对', quarantine: '过期商品隔离' };
+  trial: '新品试卖', promotion: '促销', expiry: '临期核对', quarantine: '过期商品隔离' };
 const nextId = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const isDone = (task: Task) => ['completed', 'cancelled', 'failed'].includes(task.status);
 const activityTasks: Task['type'][] = ['trial', 'promotion', 'expiry', 'quarantine'];
@@ -66,7 +66,13 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
   const showCart = !execute && showPurchase;
   const reviewTasks = execute && canSeePurchase && stage === 'done' ?
     subset.filter(task => task.type === 'trial' && task.status === 'completed') : [];
-  const plans = execute ? platformStorePlans(state, ledger).filter(({ response, open }) => {
+  const promotionReviews = execute && stage === 'done' ?
+    subset.filter(task => task.type === 'promotion' && task.status === 'completed') : [];
+  const plans = execute ? platformStorePlans(state, ledger).filter(({ plan, response, open }) => {
+    if (response.status === 'accepted') {
+      const promotion = tasks.find(task => task.type === 'promotion' && task.payload.planId === plan.planId && task.payload.planRevision === plan.revision);
+      if (promotion) return subset.includes(promotion);
+    }
     if (!open || response.status === 'declined') return stage === 'done';
     return response.status === 'accepted' ? stage === 'ongoing' : stage === 'pending';
   }) : [];
@@ -94,8 +100,9 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
     {execute && onPurchase && requestConfirmation && <StoreCampaigns state={state} ledger={ledger} execute={execute}
       onPurchase={onPurchase} plans={plans} requestConfirmation={requestConfirmation} onStage={setStage} />}
     {reviewTasks.length > 0 && <TrialReviews state={state} ledger={ledger} execute={execute} executeBatch={executeBatch} tasks={reviewTasks} />}
-    {subset.map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify}
-      focused={task.taskId === taskId} onTrialCompleted={() => setStage('done')} />)}
+    <PromotionReviews state={state} ledger={ledger} execute={execute} tasks={promotionReviews} />
+    {subset.filter(task => !promotionReviews.includes(task)).map(task => <TaskCard key={task.taskId} task={task} ledger={ledger} products={products} now={now} execute={execute} onVerify={onVerify}
+      focused={task.taskId === taskId} onStage={setStage} />)}
     {showHistory && <>
       {canSeePurchase && <StoreDisclosure className="r4-panel" title="收货记录">
         {!ledger.receipts.length && <p>暂无收货。</p>}
@@ -124,6 +131,7 @@ export default function TaskCenter({ ledger, state, execute, executeBatch, onVer
 function eventName(event: BusinessEvent) {
   if (event.type === 'decision-recorded' && event.payload.type === 'resume-purchase') return '提前恢复进货';
   if (event.type === 'decision-recorded' && event.payload.type === 'restore-recommendation') return '重新关注经营建议';
+  if (event.type === 'learning-recorded' && event.payload.type === 'review-promotion') return '确认促销复盘';
   if (event.type === 'fulfillment-recorded') return {
     'start-delivery': '开始配送', 'record-receipt': '登记收货或缺货', 'schedule-redelivery': '安排补送', 'cancel-order-lines': '取消未收数量',
     'start-task': '开始任务', 'complete-task': '完成任务', 'record-task-feedback': '记录店主反馈', 'record-sale': '登记模拟销售',
@@ -202,8 +210,9 @@ function OrderCard({ order, ledger, products, now, execute, focused }: {
   </StoreDisclosure>;
 }
 
-function TaskCard({ task, ledger, products, now, execute, onVerify, focused, onTrialCompleted }: {
-  task: Task; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; focused: boolean; onTrialCompleted: () => void;
+function TaskCard({ task, ledger, products, now, execute, onVerify, focused, onStage }: {
+  task: Task; ledger: StoreLedger; products: Product[]; now: number; execute?: ExecuteCommand; onVerify?: (skuId: SkuId) => void; focused: boolean;
+  onStage: (stage: keyof typeof taskStages) => void;
 }) {
   const [note, setNote] = useState('');
   const product = products.find(row => row.skuId === task.payload.skuId);
@@ -213,6 +222,19 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused, onT
   const due = task.type === 'trial' || task.type === 'pause-review';
   const active = task.status === 'pending' || task.status === 'working';
   const action = (type: 'start-task' | 'complete-task') => execute?.({ type, storeId, taskId, commandId: nextId() });
+  if (execute && task.type === 'promotion' && active) return <article className="r4-panel promotion-task"
+    data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type}>
+    <h3>{product?.name}促销 <span className="store-tag">{taskLabels[task.status]}</span></h3>
+    {task.status === 'pending' ? <>
+      <p>开始后记录现有库存与促销前销量，观察 7 天。</p>
+      <button type="button" className="button primary small" onClick={() => { if (action('start-task')) onStage('ongoing'); }}>开始促销</button>
+    </> : <>
+      <p>观察至 {formatSimulationTime(task.dueAt)}。{now < task.dueAt && '提前结束将无法确认完整复盘。'}</p>
+      {typeof task.payload.startingUnits === 'number' && typeof task.payload.promoPriceCents === 'number' &&
+        <p>开始库存 {task.payload.startingUnits} {product?.retailUnit} · 模拟成交价 ¥{task.payload.promoPriceCents / 100}/{product?.retailUnit}</p>}
+      <button type="button" className="button primary small" onClick={() => { if (action('complete-task')) onStage('done'); }}>完成促销</button>
+    </>}
+  </article>;
   return <StoreDisclosure className="r4-panel" data-task-id={taskId} data-task-status={task.status} data-fulfillment-task-type={task.type} defaultOpen={focused}
     title={<><strong>{product?.name} {taskNames[task.type] ?? '现场任务'}</strong><span className="store-tag">{taskLabels[task.status]}</span></>}>
     {!execute && <small>任务编号 {taskId}</small>}
@@ -227,7 +249,7 @@ function TaskCard({ task, ledger, products, now, execute, onVerify, focused, onT
     {execute && !['purchase', 'verification'].includes(task.type) && active && <div className="r2-tabs">
       {task.status === 'pending' && <button className="button secondary small" disabled={due && now < task.dueAt} onClick={() => action('start-task')}>开始执行</button>}
       <button className="button primary small" disabled={due && now < task.dueAt} onClick={() => {
-        if (action('complete-task') && task.type === 'trial') onTrialCompleted();
+        if (action('complete-task') && task.type === 'trial') onStage('done');
       }}>
         {task.type === 'shelf-transfer' ? '确认已补架' : '完成任务'}
       </button>

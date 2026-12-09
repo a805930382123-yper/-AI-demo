@@ -137,6 +137,7 @@ export interface SalesRecord {
   source: 'POS' | 'simulation';
   locationId?: LocationId;
   trialTaskId?: string;
+  promotionTaskId?: string;
 }
 
 export interface PurchaseLine {
@@ -347,6 +348,7 @@ export interface Evaluation {
   status: 'observing' | 'ready' | 'evaluated' | 'insufficient';
   evidenceRefs: string[];
   trial?: TrialMetrics;
+  promotion?: PromotionMetrics;
 }
 
 export interface TrialMetrics {
@@ -357,6 +359,23 @@ export interface TrialMetrics {
   grossProfitCents: number;
   remainingCostCents: number;
   sellThrough: number | null;
+}
+
+export interface PromotionMetrics {
+  baselineUnits: number;
+  sold: number;
+  unitChange: number;
+  growthRate: number | null;
+  startingUnits: number;
+  endingUnits: number;
+  inventoryChange: number;
+  inventoryDecreaseRate: number | null;
+  receivedUnits: number;
+  stockAdjustmentUnits: number;
+  revenueCents: number;
+  costCents: number;
+  grossProfitCents: number;
+  addedPurchaseCents: number;
 }
 
 export interface HistoricalPurchase {

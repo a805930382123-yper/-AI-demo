@@ -1,12 +1,12 @@
 import { ArrowRight, ClipboardCheck, ListChecks, Megaphone, Package, Store, Truck, Wallet } from 'lucide-react';
-import { useState, type CSSProperties } from 'react';
+import { useCallback, useState, type CSSProperties } from 'react';
 import type { BusinessState } from '../domain/businessState';
 import { simulationDay } from '../domain/dates';
-import { trialEvaluation } from '../domain/learning';
+import { promotionEvaluation, trialEvaluation } from '../domain/learning';
 import { latestResourcePlan, matchResource } from '../domain/platform';
 import { peerBenchmark, trialInputs } from '../domain/trialContext';
 import type { AuthorizationScope, Issue, PlatformPlan, PlatformResource, StoreId } from '../domain/types';
-import { planFunnel, platformMatchDetails, platformOverview, type OperatingSegment, type OperationsWindow } from '../selectors/operations';
+import { planFunnel, platformMatchDetails, platformOverview, selectOperatingOpportunities, type OperatingOpportunityKind, type OperatingSegment, type OperationsWindow } from '../selectors/operations';
 import { formatSimulationTime, selectStoreFacts } from '../selectors/storeFacts';
 import { StoreDisclosure } from './StoreDisclosure';
 import type { ExecuteCommand } from './InventoryWorkbench';
@@ -22,6 +22,9 @@ const orderLabel = { confirmed: '待配送', shipping: '配送中', partial: '�
 const authorizationLabel = { operations: '运营', ledger: '货盘', purchase: '采购', onboarding: '建档' };
 const segmentLabels: Record<OperatingSegment, string> = { onboarding: '待建档/待核验', risk: '待跟进风险', active: '经营活跃', dormant: '待唤醒' };
 const segmentTone = { onboarding: 'warning', risk: 'warning', active: 'success', dormant: undefined };
+const opportunityLabels: Record<OperatingOpportunityKind, string> = {
+  inventory: '库存优化', 'new-product': '品类与新品机会', holiday: '节日保供需求', replenish: '日常补货缺口',
+};
 const scopes = Object.keys(authorizationLabel) as AuthorizationScope[];
 const dataSourceLabel = { POS: '收银记录', ERP: '库存记录', purchase: '采购记录' };
 const tabs = { overview: '运营总览', assets: '门店资产', opportunity: '经营机会', resource: '资源与策略',
@@ -39,17 +42,19 @@ export default function OperationsWorkbench({ state, execute, onStore, tab, onTa
   windowDays: OperationsWindow; onWindow: (days: OperationsWindow) => void;
 }) {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>({});
+  const [highlightedResource, setHighlightedResource] = useState<string>();
+  const focusResource = useCallback((node: HTMLElement | null) => { node?.focus(); }, []);
   const overview = platformOverview(state, windowDays);
   const storeName = (storeId: StoreId) => state.stores.find(row => row.store.storeId === storeId)!.store.name;
   const selectedPlan = planSelection && ('planId' in planSelection ?
     state.plans.find(plan => plan.planId === planSelection.planId && plan.revision === planSelection.revision) :
     latestResourcePlan(state.plans, planSelection.resourceId));
-  const catalog = ['overview', 'opportunity', 'resource'].includes(tab) ? state.resources.map(resource => {
+  const catalog = tab === 'resource' ? state.resources.map(resource => {
     const existing = latestResourcePlan(state.plans, resource.resourceId);
     const eligible = resource.initialPacks || resource.expansion === 'P2' ? matchResource(state, resource).filter(row => row.status === 'eligible').length : 0;
     return { resource, existing, eligible };
   }) : [];
-  const opportunities = catalog.filter(({ resource, existing, eligible }) => resource.initialPacks && (existing || eligible));
+  const opportunities = tab === 'overview' || tab === 'opportunity' ? selectOperatingOpportunities(state) : [];
   const draft = (resource: PlatformResource, previous?: PlatformPlan) => {
     if (execute({ type: 'draft-platform-plan', resourceId: resource.resourceId, origin: previous?.origin ?? (tab === 'opportunity' ? 'opportunity' : 'resource'),
       planId: previous?.planId, revision: previous?.revision, commandId: operationsId() })) {
@@ -133,9 +138,12 @@ export default function OperationsWorkbench({ state, execute, onStore, tab, onTa
           </>}
         </section>
         <section className="ops-card ops-stack"><h3>商品机会洞察</h3>
-          {opportunities.length ? <ul className="ops-list">{opportunities.slice(0, 3).map(({ resource, eligible }) => <li key={resource.resourceId}>
-            <span>{resource.name}</span><strong>{eligible} 家适配</strong>
-          </li>)}</ul> : <p className="ops-muted">暂无适配的商品机会。</p>}
+          {opportunities.length ? <ul className="ops-list">{Object.entries(opportunityLabels).map(([kind, label]) => {
+            const visible = opportunities.filter(row => row.kind === kind);
+            return visible.length > 0 && <li key={kind}><div><span>{label}</span>
+              <small>{visible.map(row => row.product.name).join('、')}</small></div>
+              <strong>{new Set(visible.flatMap(row => row.stores.map(store => store.storeId))).size} 家有需求</strong></li>;
+          })}</ul> : <p className="ops-muted">暂无新的商品经营需求。</p>}
           <button className="button secondary small ops-start" onClick={() => onTab('opportunity')}>查看经营机会<ArrowRight size={14} /></button>
         </section>
         <section className="ops-card ops-stack"><h3>最新运营计划</h3>
@@ -150,15 +158,43 @@ export default function OperationsWorkbench({ state, execute, onStore, tab, onTa
         </section>
       </div>
     </>}
-    {tab === 'opportunity' && <div className="ops-resource-grid">
-      {opportunities.map(({ resource, existing, eligible }) => <ResourceCard key={resource.resourceId} state={state} resource={resource}
-        existing={existing} eligible={eligible} opportunity onDraft={() => draft(resource)} onOpen={() => existing && onPlan(existing)} />)}
-      {!opportunities.length && <p className="ops-card ops-muted">暂无适配的试卖商机。</p>}
-    </div>}
+    {tab === 'opportunity' && <>
+      {!opportunities.length && <p className="ops-card ops-muted">暂无新的商品经营需求。</p>}
+      {Object.entries(opportunityLabels).map(([kind, label]) => {
+        const group = opportunities.filter(row => row.kind === kind);
+        if (!group.length) return null;
+        return <section className="ops-stack" key={kind} aria-label={label}>
+          <div className="ops-section-heading"><h3>{label}</h3><span>{group.length} 款商品</span></div>
+          <div className="ops-resource-grid">{group.map(({ product, stores, resource, eligibleStores, plan }) => {
+            const campaign = kind === 'inventory' || kind === 'new-product';
+            return <article className="ops-card ops-resource ops-need" key={product.skuId} data-opportunity-kind={kind}
+              data-sku={product.skuId} data-resource-id={resource?.resourceId}>
+              <header><h4>{product.name}</h4><span className="ops-badge">{stores.length} 家有需求</span></header>
+              <ul className="ops-link-list">{stores.map(store => <li key={store.storeId}>
+                <button type="button" data-issue-id={store.issueId} onClick={() => onStore(store.storeId, kind === 'inventory' ? { section: 'diagnosis' } : undefined)}>
+                  <span><strong>{store.name}</strong><small>{store.detail}</small></span><ArrowRight /></button>
+              </li>)}</ul>
+              <footer>
+                <span className="ops-muted">{resource ? resource.name : '暂无适配资源，待运营安排'}
+                  {campaign && resource && <small>{eligibleStores.length} 家适配活动</small>}</span>
+                {resource && (campaign ?
+                  <button className={`button ${plan ? 'secondary' : 'primary'} small`} disabled={!plan && !eligibleStores.length}
+                    onClick={() => plan ? onPlan(plan) : draft(resource)}>{plan ? '查看已有计划' : '创建计划草稿'}<ArrowRight size={14} /></button> :
+                  <button className="button secondary small" onClick={() => {
+                    setHighlightedResource(resource.resourceId); onTab('resource');
+                  }}>{kind === 'holiday' ? '查看保供服务' : '查看订货服务'}<ArrowRight size={14} /></button>)}
+              </footer>
+            </article>;
+          })}</div>
+        </section>;
+      })}
+    </>}
     {tab === 'resource' && <>
       <section className="ops-stack"><h3>基础供应服务</h3><div className="ops-service-grid">
         {catalog.filter(({ resource }) => !resource.initialPacks && !resource.expansion).map(({ resource }) =>
-          <article className="ops-card ops-service" key={resource.resourceId} data-resource-id={resource.resourceId}>
+          <article className="ops-card ops-service" key={resource.resourceId} data-resource-id={resource.resourceId}
+            data-highlighted={highlightedResource === resource.resourceId || undefined} tabIndex={-1}
+            ref={highlightedResource === resource.resourceId ? focusResource : undefined}>
             <Truck size={20} aria-hidden="true" /><div><h4>{resource.name}</h4><p className="ops-muted">{resource.conditions}</p>
               <small>{resource.start && resource.end ? `${resource.start} 至 ${resource.end}` :
                 resource.start ? `自 ${resource.start} 起` : resource.end ? `截至 ${resource.end}` : '常规供应'}</small>
@@ -371,8 +407,8 @@ function StoreAssets({ state, overview, onStore, filter, onFilter, onPlan }: {
   </>;
 }
 
-function ResourceCard({ state, resource, eligible, existing, opportunity, onDraft, onOpen }: {
-  state: BusinessState; resource: PlatformResource; eligible: number; existing?: PlatformPlan; opportunity?: boolean;
+function ResourceCard({ state, resource, eligible, existing, onDraft, onOpen }: {
+  state: BusinessState; resource: PlatformResource; eligible: number; existing?: PlatformPlan;
   onDraft: () => void; onOpen: () => void;
 }) {
   const product = state.products.find(row => row.skuId === resource.skuIds[0]);
@@ -384,16 +420,15 @@ function ResourceCard({ state, resource, eligible, existing, opportunity, onDraf
       <div className="ops-badges"><span className="ops-badge">{resource.initialPacks ? '新品试卖' : '促销扩展'}</span>
         <span className="ops-badge" data-tone={available ? 'success' : undefined}>{available ? '可用' : '暂不可用'}</span></div></header>
     <p className="ops-muted">{product?.name} · {resource.conditions}</p>
-    {opportunity ? <div className="ops-resource-count"><strong>{eligible}</strong> 家适配门店</div> :
-      <dl className="ops-resource-values">
+    <dl className="ops-resource-values">
         {(resource.start || resource.end) && <div><dt>可用日期</dt><dd>{resource.start && resource.end ?
           `${resource.start} 至 ${resource.end}` : resource.start ? `自 ${resource.start} 起` : `截至 ${resource.end}`}</dd></div>}
         <div><dt>周期</dt><dd>{resource.trialDays ?? 7} 天</dd></div>
         {resource.packPriceCents != null && <div><dt>供货价</dt><dd>{money(resource.packPriceCents)}/箱</dd></div>}
         {resource.sellThroughTarget != null && <div><dt>售罄率目标</dt><dd>≥ {percent.format(resource.sellThroughTarget)}</dd></div>}
-      </dl>}
+    </dl>
     {(resource.initialPacks || resource.expansion === 'P2') && <footer>
-      <span className="ops-muted">{!opportunity && `${eligible} 家适配门店`}{existing && `${opportunity ? '' : ' · '}关联计划${planLabel[existing.status]}`}</span>
+      <span className="ops-muted">{eligible} 家适配门店{existing && ` · 关联计划${planLabel[existing.status]}`}</span>
       <button className={`button ${existing ? 'secondary' : 'primary'} small`} onClick={existing ? onOpen : onDraft} disabled={!existing && !available}>
         {existing ? '查看已有计划' : '创建计划草稿'}<ArrowRight size={14} />
       </button>
@@ -424,8 +459,14 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
   const matches = platformMatchDetails(state, resource, latest && draft ? matchResource(state, resource) : plan.matches);
   const eligibleTargets = targets.filter(id => matches.some(row => row.storeId === id && row.status === 'eligible'));
   const trial = Boolean(resource.initialPacks);
+  const promotion = resource.expansion === 'P2';
   const goal = resource.sellThroughTarget === undefined ? null : percent.format(resource.sellThroughTarget);
   const metrics = planFunnel(state, plan);
+  const promotionReviews = promotion ? metrics.details.flatMap(detail => detail.evaluations.flatMap(evaluation => {
+    const store = state.stores.find(row => row.store.storeId === detail.storeId)!.store;
+    return evaluation.status === 'evaluated' && evaluation.promotion ?
+      [{ store, taskId: evaluation.taskId, result: evaluation.promotion }] : [];
+  })) : [];
   const totals = { 采纳率: metrics.acceptanceRate === null ? '—' : percent.format(metrics.acceptanceRate), 草稿金额: money(metrics.draftCents),
     已确认采购: money(metrics.confirmedCents), 实收金额: money(metrics.receivedCents) };
 
@@ -468,15 +509,17 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
         <div className="ops-table-wrap">
           <table className="ops-table" aria-label="门店执行明细">
             <thead><tr><th scope="col">门店</th><th scope="col">当前进度</th><th scope="col">拒绝原因</th><th scope="col">订单金额</th>
-              <th scope="col">实收金额</th>{trial && <th scope="col">试卖售罄率</th>}</tr></thead>
+              <th scope="col">实收金额</th>{trial && <th scope="col">试卖售罄率</th>}{promotion && <th scope="col">促销销量</th>}</tr></thead>
             <tbody>{metrics.responses.map(response => {
               const ledger = state.stores.find(row => row.store.storeId === response.storeId)!;
               const detail = metrics.details.find(row => row.storeId === response.storeId)!;
               const canSeePurchase = ledger.store.authorization.includes('purchase');
               const activeTask = detail.tasks.find(row => row.status === 'working' || row.status === 'completed');
-              const evaluation = activeTask?.type === 'trial' ? trialEvaluation(ledger, activeTask, state.clock.now) : undefined;
+              const evaluation = activeTask?.type === 'trial' ? trialEvaluation(ledger, activeTask, state.clock.now) :
+                activeTask?.type === 'promotion' ? promotionEvaluation(ledger, activeTask, state.clock.now) : undefined;
               const progress = evaluation?.status === 'evaluated' ? '已复盘' : evaluation?.status === 'ready' ? '待复盘' :
-                activeTask ? (trial ? '已开始试卖' : activeTask.status === 'completed' ? '已完成' : '执行中') : responseLabel[response.status];
+                activeTask ? (trial ? '已开始试卖' : activeTask.status === 'completed' ?
+                  evaluation?.status === 'observing' ? '已完成 · 观察中' : '已完成' : '执行中') : responseLabel[response.status];
               return <tr key={response.storeId} data-execution-store={response.storeId}>
                 <th scope="row">{ledger.store.name}</th>
                 <td>
@@ -488,12 +531,36 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
                 <td>{canSeePurchase ? (detail.orders.length ? money(detail.confirmedCents) : '—') : '未授权'}</td>
                 <td>{canSeePurchase ? (detail.orders.length ? money(detail.receivedCents) : '—') : '未授权'}</td>
                 {trial && <td>{canSeePurchase ? (evaluation?.actual != null ? percent.format(evaluation.actual) : '—') : '未授权'}</td>}
+                {promotion && <td>{evaluation?.status === 'evaluated' && evaluation.promotion ?
+                  `${evaluation.promotion.sold} ${product.retailUnit}` : '—'}</td>}
               </tr>;
             })}</tbody>
           </table>
         </div>
         {metrics.responses.length === 0 && <p className="ops-muted">暂无可查看的触达记录。</p>}
       </section>
+      {promotion && promotionReviews.length > 0 && <section className="ops-card ops-stack" aria-label="促销复盘成效">
+        <h4>促销复盘成效</h4>
+        {promotionReviews.map(({ store, taskId, result }) => <article className="ops-stack ops-promotion-result" key={taskId} data-promotion-store={store.storeId}>
+          <strong>{store.name} · {product.name}</strong>
+          <dl className="ops-review-values">
+            <div><dt>对照期销量</dt><dd>{result.baselineUnits} {product.retailUnit}</dd></div>
+            <div><dt>活动期销量</dt><dd>{result.sold} {product.retailUnit}</dd></div>
+            <div><dt>销量变化</dt><dd>{result.unitChange > 0 && '+'}{result.unitChange} {product.retailUnit}</dd></div>
+            <div><dt>增长率</dt><dd>{result.growthRate === null ? '—' : percent.format(result.growthRate)}</dd></div>
+            <div><dt>库存变化</dt><dd>{result.startingUnits} → {result.endingUnits} {product.retailUnit}</dd></div>
+            <div><dt>库存减少比例</dt><dd>{result.inventoryDecreaseRate === null ? '—' : percent.format(result.inventoryDecreaseRate)}</dd></div>
+            <div><dt>销售额</dt><dd>{money(result.revenueCents)}</dd></div>
+            {store.authorization.includes('purchase') && <>
+              <div><dt>已售商品成本</dt><dd>{money(result.costCents)}</dd></div>
+              <div><dt>已售毛利</dt><dd>{money(result.grossProfitCents)}</dd></div>
+              <div><dt>新增采购</dt><dd>{money(result.addedPurchaseCents)}</dd></div>
+            </>}
+          </dl>
+          {result.receivedUnits !== 0 && <p className="ops-muted">观察期入库 {result.receivedUnits} {product.retailUnit}</p>}
+          {result.stockAdjustmentUnits !== 0 && <p className="ops-muted">观察期另有库存调整 {result.stockAdjustmentUnits > 0 && '+'}{result.stockAdjustmentUnits} {product.retailUnit}</p>}
+        </article>)}
+      </section>}
     </>}
     <section className="ops-stack">
       <h4>{draft ? '门店适配与发布范围' : '门店匹配依据'}</h4>
@@ -511,7 +578,7 @@ function PlanCard({ state, plan, resource, execute, latest, onRevision }: {
             <div><dt>预算 / 货架空间</dt><dd>{inputs.budget == null ? '待补充' : money(inputs.budget)} / {inputs.capacity ?? '—'}{product.retailUnit}</dd></div>
             <div><dt>样本周销中位数</dt><dd>{row.median} {product.retailUnit}</dd></div>
             <div><dt>建议试卖</dt><dd><strong>{row.packs} 箱</strong></dd></div>
-          </dl> : <p className="ops-muted">{eligible && !trial ? '在售商品有实盘库存，可以安排促销或陈列活动。' : row.reason}
+          </dl> : <p className="ops-muted">{row.reason}
             {row.packs ? ` 建议 ${row.packs} 箱。` : ''}</p>}
           {draft && <footer>
             {latest && eligible ? <label className="ops-match-check"><input type="checkbox" checked={eligibleTargets.includes(row.storeId)} onChange={event =>

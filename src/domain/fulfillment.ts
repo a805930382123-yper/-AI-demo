@@ -1,6 +1,7 @@
 import type { BusinessState } from './businessState';
 import { dayMs, simulationDay } from './dates.ts';
 import type { FulfillmentCommand } from './events';
+import { dateAfter } from './purchasePlanning.ts';
 import type { InventoryFact, LedgerItem, Order, Receipt, StoreLedger, Task } from './types';
 
 type FulfillmentResult = { ledger: StoreLedger; resultIds: string[] } | { reason: string };
@@ -64,7 +65,7 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
   const effect = (next: StoreLedger, ...resultIds: string[]): FulfillmentResult => ({ ledger: next, resultIds });
   const version = ledger.ledgerVersion + 1;
   if (command.type === 'record-sale') {
-    const { skuId, units, saleId } = command;
+    const { skuId, units, saleId, unitPriceCents } = command;
     const product = state.products.find(row => row.skuId === skuId);
     const stock = ledger.inventory.find(row => row.skuId === skuId);
     const assortment = ledger.assortment.find(row => row.skuId === skuId);
@@ -73,6 +74,9 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
     if (!product || !stock || !assortment || !['active', 'trial'].includes(assortment.status) ||
       (assortment.status === 'trial' && !trial) || !Number.isSafeInteger(units) || units <= 0) {
       return { reason: '请核对在售商品或试卖状态，并填写正整数销量。' };
+    }
+    if (unitPriceCents !== undefined && (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 0 || !Number.isSafeInteger(units * unitPriceCents))) {
+      return { reason: '成交单价需为有效的非负分金额。' };
     }
     const total = stock.total;
     const date = simulationDay(now);
@@ -95,10 +99,11 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
     positions: stock.positions.map(row => row.quantity === null ? row :
       { ...row, quantity: null, quality: 'stale', updatedAt: now, ledgerVersion: version, eventId }) };
     const trialLine = ledger.orders.find(row => row.orderId === trial?.payload.orderId)?.lines.find(line => line.skuId === skuId);
+    const promotion = !trial && ledger.tasks.find(row => row.type === 'promotion' && row.payload.skuId === skuId && row.status === 'working');
     return effect({ ...ledger, ledgerVersion: version, inventory: ledger.inventory.map(row => row === stock ? next : row),
       sales: [...ledger.sales, { eventId: saleId, date, storeId: ledger.store.storeId, skuId, units, source: 'simulation',
-        revenueCents: units * product.retailPriceCents, costCents: Math.round(units * (trialLine?.packPriceCents ?? product.packCostCents) / product.packSize),
-        trialTaskId: trial?.taskId,
+        revenueCents: units * (unitPriceCents ?? product.retailPriceCents), costCents: Math.round(units * (trialLine?.packPriceCents ?? product.packCostCents) / product.packSize),
+        trialTaskId: trial?.taskId, ...(promotion && { promotionTaskId: promotion.taskId }),
       }] }, saleId);
   }
 
@@ -125,12 +130,31 @@ export function changeFulfillment(ledger: StoreLedger, state: BusinessState, com
           payload: { ...task.payload, startedAt: now }, resultRefs: [...task.resultRefs, eventId] }) }, task.taskId);
       }
       if (task.status !== 'pending') return { reason: '任务当前不可开始。' };
+      if (task.type === 'promotion') {
+        const days = 7;
+        const today = simulationDay(now);
+        const from = dateAfter(today, -days);
+        const skuId = task.payload.skuId;
+        const stock = ledger.inventory.find(row => row.skuId === skuId)?.total;
+        const baseline = ledger.sales.filter(row => row.skuId === skuId && row.date >= from && row.date < today);
+        const baselineUnits = new Set(baseline.map(row => row.date)).size === days ? baseline.reduce((sum, row) => sum + row.units, 0) : null;
+        return effect({ ...ledger, tasks: replace({ ...task, status: 'working', dueAt: now + days * dayMs,
+          payload: { ...task.payload, startedAt: now, startingUnits: stock?.quality === 'effective' ? stock.quantity : null,
+            baselineUnits, promoPriceCents: 400 }, resultRefs: [...task.resultRefs, eventId] }) }, task.taskId);
+      }
       return effect({ ...ledger, tasks: replace({ ...task, status: 'working' }) }, task.taskId);
     }
     if ((task.status !== 'pending' && task.status !== 'working') || (task.type === 'trial' && (task.status !== 'working' || now < task.dueAt))) {
       return { reason: '任务当前尚不可完成。' };
     }
     if (command.units !== undefined && task.type !== 'shelf-transfer') return { reason: '只有补架任务可以填写实补数量。' };
+
+    if (task.type === 'promotion') {
+      const stock = ledger.inventory.find(row => row.skuId === task.payload.skuId)?.total;
+      const endingUnits = stock?.quality === 'effective' || stock?.quality === 'estimated' ? stock.quantity : null;
+      return effect({ ...ledger, tasks: replace({ ...task, status: 'completed',
+        payload: { ...task.payload, completedAt: now, endingUnits }, resultRefs: [...task.resultRefs, eventId] }) }, task.taskId);
+    }
 
     let next: StoreLedger = { ...ledger, tasks: replace({ ...task, status: 'completed', resultRefs: [...task.resultRefs, eventId] }),
       issues: ledger.issues.map(row => task.linkedIssueIds.includes(row.issueId) && row.status !== 'resolved' ?

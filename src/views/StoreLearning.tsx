@@ -3,7 +3,7 @@ import { Calculator, ChevronRight, ClipboardList, Database, ScanSearch, Shapes }
 import { Quantity } from '../Quantity';
 import type { BusinessState } from '../domain/businessState';
 import type { BusinessEvent, PlatformCommand } from '../domain/events';
-import { trialEvaluation } from '../domain/learning';
+import { promotionEvaluation, trialEvaluation } from '../domain/learning';
 import { matchResource } from '../domain/platform';
 import { peerBenchmark } from '../domain/trialContext';
 import type { AuthorizationScope, DataQuality, FactSource, Issue, Memory, PlatformMatch, PlatformPlan, Recommendation, SalesRecord, SkuId, Store, StoreLedger, Task } from '../domain/types';
@@ -47,7 +47,7 @@ export function StoreCampaigns({ state, ledger, execute, onPurchase, plans, requ
         {response.status === 'unseen' && open && <button className="button primary small" onClick={() => respond(plan, 'view')}>查看计划</button>}
         {response.status !== 'unseen' && <p>{resource.conditions}{resource.packPriceCents ? ` · ${money(resource.packPriceCents)}/箱` : ''}</p>}
         {response.status === 'viewed' && open && <>
-          <div className="r2-tabs"><button className="button primary small" onClick={() => { if (respond(plan, 'accept')) onStage('ongoing'); }}>
+          <div className="r2-tabs"><button className="button primary small" onClick={() => { if (respond(plan, 'accept')) onStage(resource.initialPacks ? 'ongoing' : 'pending'); }}>
             {resource.initialPacks ? '采纳试卖' : '采纳活动'}</button>
             <button className="button secondary small" onClick={() => requestConfirmation({
               title: '确认拒绝活动', detail: `确定不参加「${resource.name}」吗？`, confirmLabel: '确认拒绝',
@@ -134,6 +134,52 @@ export function TrialReviews({ state, ledger, execute, executeBatch, tasks = led
         {execute && memory?.status === 'active' && <p className="trial-memory-suggestion" role="status">
           已记住，首次试卖最多 {memory.value} 箱。可在「我的 → 经营习惯」调整。
         </p>}
+      </StoreDisclosure>;
+    })}
+  </section>;
+}
+
+export function PromotionReviews({ state, ledger, execute, tasks }: {
+  state: BusinessState; ledger: StoreLedger; execute?: ExecuteCommand; tasks: Task[];
+}) {
+  if (!tasks.length) return null;
+  const sales = execute ? undefined : new Map(ledger.sales.map(sale => [sale.eventId, sale]));
+  const signed = (value: number) => value > 0 ? '+' + value : String(value);
+  const percent = (value: number | null) => value === null ? '—' : `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%`;
+  return <section aria-label="促销复盘">
+    <h3 className="store-section-title">促销复盘</h3>
+    {tasks.map(task => {
+      const evaluation = promotionEvaluation(ledger, task, state.clock.now);
+      const data = evaluation.promotion;
+      const product = state.products.find(row => row.skuId === task.payload.skuId);
+      const unit = product?.retailUnit ?? '件';
+      const status = { observing: '观察中', ready: '待确认', evaluated: '已复盘', insufficient: '数据不足' }[evaluation.status];
+      const metrics = data && {
+        对照期销量: `${data.baselineUnits} ${unit}`, 活动期售出: `${data.sold} ${unit}`,
+        销量变化: `${signed(data.unitChange)} ${unit}`, 销量增长率: percent(data.growthRate),
+        开始库存: `${data.startingUnits} ${unit}`, 余货: `${data.endingUnits} ${unit}`,
+        库存变化: `${signed(data.inventoryChange)} ${unit}`, 库存减少比例: percent(data.inventoryDecreaseRate),
+        销售额: money(data.revenueCents), 已售成本: money(data.costCents), 毛利: money(data.grossProfitCents),
+        新增采购: money(data.addedPurchaseCents),
+      };
+      return <StoreDisclosure key={task.taskId} className="r4-panel promotion-review" data-promotion-review={task.taskId}
+        data-evaluation-status={evaluation.status} data-task-id={task.taskId}
+        data-task-status={task.status} data-fulfillment-task-type="promotion" defaultOpen={Boolean(execute)}
+        title={<><strong>{product?.name ?? '门店商品'}促销</strong><span className="store-tag">{status}</span></>}>
+        {typeof task.payload.startedAt === 'number' && <p>观察期 {formatSimulationTime(evaluation.observationWindow.startsAt)} 至 {formatSimulationTime(evaluation.observationWindow.endsAt)}</p>}
+        {metrics && <dl className="r5-metrics">{Object.entries(metrics).map(([name, value]) =>
+          <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
+        {data && (data.receivedUnits !== 0 || data.stockAdjustmentUnits !== 0) &&
+          <p>观察期实收 {data.receivedUnits} {unit}，其余库存调整 {signed(data.stockAdjustmentUnits)} {unit}。</p>}
+        {evaluation.status === 'observing' && <p>完成 7 天观察并结束促销后可确认复盘。</p>}
+        {evaluation.status === 'insufficient' && <p>确认复盘需要完整观察期、促销销售和有效的库存记录。</p>}
+        {execute && evaluation.status === 'ready' && <button type="button" className="button primary small" onClick={() =>
+          execute({ type: 'review-promotion', storeId: task.storeId, taskId: task.taskId, commandId: operationsId() })}>确认促销复盘</button>}
+        {sales && <>
+          <p>{evaluation.metricDefinition}</p>
+          <p>复盘 <code>{evaluation.evaluationId}</code> · 任务 <code>{task.taskId}</code>{evaluation.planId && <> · 计划 <code>{evaluation.planId}</code></>}</p>
+          <HubEvidence refs={evaluation.evidenceRefs} sales={sales} />
+        </>}
       </StoreDisclosure>;
     })}
   </section>;
@@ -493,9 +539,10 @@ export function HubTrace({ state, ledger, module }: { state: BusinessState; ledg
           <div><dt>采纳后修改采购量</dt><dd>{modified.length}</dd></div>
           <div><dt>任务完成率</dt><dd>{tasks.length ? `${Math.round(completed * 100 / tasks.length)}%` : '—'}</dd></div>
         </dl>
-        <p className="hub-empty">指标来自本店模拟记录。试卖数据按各任务的观察期统计。</p>
+        <p className="hub-empty">指标来自本店模拟记录。试卖和促销数据按各任务的观察期统计。</p>
         <MemoryVersions title="生效约束的版本变化" memories={memories.filter(row => row.confirmedAt !== undefined)} sales={sales} />
         <section className="hub-panel"><TrialReviews state={state} ledger={ledger} /></section>
+        <PromotionReviews state={state} ledger={ledger} tasks={ledger.tasks.filter(task => task.type === 'promotion')} />
       </>}
     </div>
   </section>;
@@ -532,7 +579,7 @@ const eventName: Record<BusinessEvent['type'] | Extract<BusinessEvent['payload']
   'record-task-feedback': '记录店主反馈', 'record-sale': '登记模拟销售', 'draft-platform-plan': '创建计划草稿',
   'publish-platform-plan': '发布彩华计划', 'withdraw-platform-plan': '撤回彩华计划',
   'set-authorization': '更新门店授权', 'record-trial-demand': '确认试卖需求', 'propose-trial-memory': '提出候选记忆',
-  'review-trial': '确认试卖复盘', 'respond-platform-plan': '回应彩华计划', 'change-trial-memory': '调整经营记忆',
+  'review-trial': '确认试卖复盘', 'review-promotion': '确认促销复盘', 'respond-platform-plan': '回应彩华计划', 'change-trial-memory': '调整经营记忆',
   'decision-recorded': '经营决策', 'fulfillment-recorded': '任务履约', 'platform-recorded': '彩华计划', 'learning-recorded': '授权、复盘或记忆',
 };
 const actorLabel: Record<BusinessEvent['actor'], string> = { simulation: '模拟调度', system: '系统', owner: '店主', platform: '彩华运营' };

@@ -31,7 +31,7 @@ export type FulfillmentCommand = { storeId: StoreId } & (
   | { type: 'start-task'; taskId: string }
   | { type: 'complete-task'; taskId: string; units?: number }
   | { type: 'record-task-feedback'; taskId: string; note: string }
-  | { type: 'record-sale'; saleId: string; skuId: SkuId; units: number }
+  | { type: 'record-sale'; saleId: string; skuId: SkuId; units: number; unitPriceCents?: number }
 );
 
 export type PlatformCommand =
@@ -47,6 +47,7 @@ export type LearningCommand = { storeId: StoreId } & (
   | { type: 'propose-trial-memory'; maxPacks: number; evaluationId?: string }
   | { type: 'change-trial-memory'; memoryId: string; version: number; action: 'confirm' | 'correct' | 'withdraw'; maxPacks?: number }
   | { type: 'review-trial'; taskId: string }
+  | { type: 'review-promotion'; taskId: string }
 );
 
 export type Command = { commandId: string } & (
@@ -57,6 +58,7 @@ export type Command = { commandId: string } & (
   | FulfillmentCommand
   | PlatformCommand | LearningCommand
   | { type: 'schedule-s05'; storeId: StoreId }
+  | { type: 'schedule-s08'; storeId: StoreId; taskId: string }
 );
 
 type EventMetadata = {
@@ -88,7 +90,7 @@ export type PendingEvent = {
   entityRefs: string[];
 } & (
   | { type: 'receipt'; orderId: string; skuId: SkuId; maxUnits: number }
-  | { type: 'sale'; skuId: SkuId; units: number }
+  | { type: 'sale'; skuId: SkuId; units: number; unitPriceCents?: number; promotionTaskId?: string }
 );
 
 export interface SimulationClock {

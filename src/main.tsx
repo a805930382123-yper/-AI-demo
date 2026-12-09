@@ -5,6 +5,7 @@ import type { Command } from './domain/events';
 import type { View } from './domain/types';
 import { checkpoints, createCheckpoint, type CheckpointId } from './fixtures/checkpoints';
 import { baselineTime, dayMs } from './fixtures/demo';
+import { pearPromotionScenario, preparePearPromotion, waterHolidayScenario } from './fixtures/simulation';
 import { remainingUnits } from './domain/fulfillment';
 import { formatSimulationTime, selectStoreFacts } from './selectors/storeFacts';
 import { dispatchCommands } from './services/businessService';
@@ -41,6 +42,13 @@ function App() {
   const nextProduct = nextScheduled && business.products.find(product => product.skuId === nextScheduled.skuId);
   const nextOrderLine = nextScheduled?.type === 'receipt' ? business.stores.find(row => row.store.storeId === nextScheduled.storeId)
     ?.orders.find(order => order.orderId === nextScheduled.orderId)?.lines.find(line => line.skuId === nextScheduled.skuId) : undefined;
+  const promotion = mode === 'mobile' && storeId === 'STORE-001' ?
+    ledger.tasks.find(task => task.type === 'promotion' && task.status === 'working') : undefined;
+  const canSchedulePromotion = promotion && Array.isArray(preparePearPromotion(business, ledger, promotion.taskId));
+  const promotionScheduled = promotion && business.events.some(event => event.type === 'simulation-scheduled' &&
+    event.payload.scenarioId === pearPromotionScenario && event.entityRefs.includes(promotion.taskId));
+  const waterScheduled = business.events.some(event => event.type === 'simulation-scheduled' && event.storeId === storeId &&
+    event.payload.scenarioId === waterHolidayScenario);
   const activeCheckpoint = Object.keys(checkpoints).find(id => id === session.checkpointId) as CheckpointId | undefined;
 
   const commit = (next: DemoSession, message = '') => {
@@ -59,6 +67,7 @@ function App() {
     const next = dispatchCommands(current.business, steps);
     if (next.status === 'applied') {
       const message = next.commands.some(command => command.type === 'confirm-inventory') ? '盘点结果已保存，货盘已更新。' :
+        next.commands.some(command => command.type === 'schedule-s08') ? '已安排 7 笔促销模拟销售，可逐笔推进或推进至活动结束。' :
         next.commands.some(command => command.type === 'schedule-s05') ? '模拟履约已安排，可逐个推进事件。' :
           next.events.find(event => event.type === 'scheduled-event-skipped') ? '部分模拟事件条件未满足。可在执行历史核对原因。' : '';
       commit({ ...current, business: next.state, commands: [...current.commands, ...next.commands] }, message);
@@ -138,8 +147,14 @@ function App() {
             replaceDemo(prior, '已恢复上次演示进度。');
           }}>恢复上次进度</button>
           {business.seasonalForecasts.some(row => row.storeId === storeId) && mode === 'mobile' &&
-            <button className="button secondary small" disabled={business.clock.scenarioId === 'water-holiday'} onClick={() =>
+            <button className="button secondary small" disabled={waterScheduled} onClick={() =>
               execute({ type: 'schedule-s05', storeId, commandId: 's05-' + business.clock.now })}>安排日常与节日履约</button>}
+          {mode === 'mobile' && storeId === 'STORE-001' && <button type="button" className="button secondary small" disabled={!canSchedulePromotion} onClick={() => {
+            if (promotion) execute({ type: 'schedule-s08', storeId, taskId: promotion.taskId, commandId: 's08-' + promotion.taskId });
+          }}>安排 S08 促销模拟销售</button>}
+          {promotion && promotionScheduled && business.clock.now < promotion.dueAt &&
+            <button type="button" className="button secondary small" onClick={() =>
+              execute({ type: 'advance-clock', targetTime: promotion.dueAt, commandId: 'advance-' + promotion.dueAt })}>推进至活动结束（D7）</button>}
           <button className="button subtle small" onClick={() => loadCheckpoint('baseline')}>重置演示数据</button>
           <label htmlFor="sim-weather">模拟天气</label><select id="sim-weather" value={ledger.weather} onChange={event => execute({ type: 'set-forecast-settings',
             storeId, commandId: crypto.getRandomValues(new Uint32Array(4)).join('-'), weather: event.target.value as typeof ledger.weather,
@@ -152,7 +167,9 @@ function App() {
       </div>
       {nextScheduled && nextProduct && <div className="next-demo-event" aria-label="下一步事件">
         <Clock3 size={15} aria-hidden="true" /><span>下一步事件 · 第 {Math.floor((nextScheduled.dueAt - baselineTime) / dayMs) + 1} 天 · {nextProduct.name}
-          {' '}{nextScheduled.type === 'receipt' ? `预计到货 ${Math.min(nextScheduled.maxUnits, nextOrderLine ? remainingUnits(nextOrderLine) : nextScheduled.maxUnits)}` : `模拟销售 ${nextScheduled.units}`} {nextProduct.retailUnit}</span>
+          {' '}{nextScheduled.type === 'receipt' ? `预计到货 ${Math.min(nextScheduled.maxUnits, nextOrderLine ? remainingUnits(nextOrderLine) : nextScheduled.maxUnits)}` :
+            `${nextScheduled.promotionTaskId ? '促销模拟销售' : '模拟销售'} ${nextScheduled.units}`} {nextProduct.retailUnit}
+          {nextScheduled.type === 'sale' && nextScheduled.unitPriceCents !== undefined && ` · ¥${nextScheduled.unitPriceCents / 100}/${nextProduct.retailUnit}`}</span>
         <button className="button secondary small" title={formatSimulationTime(nextScheduled.dueAt)} onClick={() => {
           const targetTime = Math.max(nextScheduled.dueAt, business.clock.now + 1);
           execute({ type: 'advance-clock', targetTime, commandId: 'advance-' + targetTime });

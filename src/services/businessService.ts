@@ -9,7 +9,7 @@ import { changeLearning } from '../domain/learning.ts';
 import { changePlatform } from '../domain/platform.ts';
 import { recordVerificationResult, startInventoryTask } from '../domain/taskWorkflow.ts';
 import { locationOptions } from '../fixtures/locations.ts';
-import { prepareWaterHoliday, waterHolidayScenario } from '../fixtures/simulation.ts';
+import { pearPromotionScenario, preparePearPromotion, prepareWaterHoliday, waterHolidayScenario } from '../fixtures/simulation.ts';
 
 const lastSimulationTime = Date.parse('9999-12-31T23:59:59.999+08:00');
 
@@ -42,7 +42,14 @@ function runScheduledEvent(state: BusinessState, scheduled: PendingEvent, correl
     occurredAt: scheduled.dueAt, recordedAt: state.clock.now, entityRefs: scheduled.entityRefs,
     type: 'scheduled-event-skipped', payload: { scheduledType: scheduled.type, reason } });
   if (scheduled.type === 'sale') {
-    const sale = applyFulfillment(state, { type: 'record-sale', skuId: scheduled.skuId, units: scheduled.units, saleId: eventId, storeId }, eventId, correlationId, 'simulation');
+    const { skuId, units, unitPriceCents, promotionTaskId } = scheduled;
+    if (promotionTaskId) {
+      const task = state.stores.find(row => row.store.storeId === storeId)?.tasks.find(row =>
+        row.type === 'promotion' && row.payload.skuId === skuId && row.status === 'working' && row.dueAt > state.clock.now);
+      if (task?.taskId !== promotionTaskId) return skip('促销已经结束或尚未开始，未登记该笔销售。');
+    }
+    const sale = applyFulfillment(state, { type: 'record-sale', skuId, units, saleId: eventId, storeId,
+      ...(unitPriceCents !== undefined && { unitPriceCents }) }, eventId, correlationId, 'simulation');
     return 'reason' in sale ? skip(sale.reason) : sale.state;
   }
   const order = state.stores.find(row => row.store.storeId === storeId)?.orders.find(row => row.orderId === scheduled.orderId);
@@ -98,14 +105,17 @@ export function dispatchCommand(state: BusinessState, command: Command, source: 
       });
       return { status: 'applied', state: stateWithEvents, events: stateWithEvents.events.slice(state.events.length) };
     }
-    case 'schedule-s05': {
+    case 'schedule-s05':
+    case 'schedule-s08': {
       const ledger = state.stores.find(row => row.store.storeId === command.storeId);
       if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
-      const pending = prepareWaterHoliday(state, ledger);
+      const pending = command.type === 'schedule-s08' ? preparePearPromotion(state, ledger, command.taskId) : prepareWaterHoliday(state, ledger);
       if (typeof pending === 'string') return { status: 'rejected', state, events: [], reason: pending };
-      return addEvent({ ...state, clock: { ...state.clock, scenarioId: waterHolidayScenario, pendingEvents: [...state.clock.pendingEvents, ...pending] } }, {
-        ...metadata, type: 'simulation-scheduled', actor: 'simulation', storeId: command.storeId, occurredAt: now, entityRefs: [waterHolidayScenario],
-        payload: { scenarioId: waterHolidayScenario, scheduledEventIds: pending.map(row => row.eventId) },
+      const scenarioId = command.type === 'schedule-s08' ? pearPromotionScenario : waterHolidayScenario;
+      return addEvent({ ...state, clock: { ...state.clock, scenarioId, pendingEvents: [...state.clock.pendingEvents, ...pending] } }, {
+        ...metadata, type: 'simulation-scheduled', actor: 'simulation', storeId: command.storeId, occurredAt: now,
+        entityRefs: command.type === 'schedule-s08' ? [scenarioId, command.taskId] : [scenarioId],
+        payload: { scenarioId, scheduledEventIds: pending.map(row => row.eventId) },
       });
     }
     case 'draft-platform-plan':
@@ -123,7 +133,8 @@ export function dispatchCommand(state: BusinessState, command: Command, source: 
     case 'record-trial-demand':
     case 'propose-trial-memory':
     case 'change-trial-memory':
-    case 'review-trial': {
+    case 'review-trial':
+    case 'review-promotion': {
       const ledger = state.stores.find(row => row.store.storeId === command.storeId);
       if (!ledger) return { status: 'rejected', state, events: [], reason: '请选择样板门店。' };
       const changed = changeLearning(ledger, state, command, eventId);

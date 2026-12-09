@@ -237,14 +237,15 @@
 .ops-resource-values > div, .ops-match-values > div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 10px; }
 :is(.ops-resource-values, .ops-match-values) dt { flex: 0 0 auto; color: var(--muted); }
 :is(.ops-resource-values, .ops-match-values) dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
-.ops-resource-count { padding: 10px 12px; border-radius: 8px; background: var(--bg-page); }
-.ops-resource-count strong { font-size: 22px; }
 .ops-resource-grid > p { grid-column: 1 / -1; }
 .ops-resource-grid { align-items: start; }
 .ops-service-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ops-service { display: flex; align-items: flex-start; gap: 12px; }
 .ops-service > svg, .ops-resource-title > svg { color: var(--brand-red-deep); }
 .ops-service small { color: var(--muted); }
+.ops-service[data-highlighted] { border-color: var(--brand-border); }
+.ops-need footer small { display: block; }
+.ops-need .ops-link-list span { min-width: 0; }
 .ops-resource-title { display: flex; align-items: center; gap: 7px; }
 .ops-plan-list { min-width: 650px; }
 .ops-plan-list th[scope="row"] small { display: block; margin-block: 2px 5px; color: var(--muted); }
@@ -300,6 +301,11 @@
 .ops-funnel-track i { display: block; width: var(--ops-stage); height: 12px; border-radius: 4px; background: #ed624d; }
 .ops-funnel-stages > div:nth-child(4) i { background: var(--brand-red); }
 .ops-funnel-branch { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; padding-top: 7px; border-top: 1px solid var(--line); color: var(--muted); }
+.ops-promotion-result + .ops-promotion-result { padding-top: 11px; border-top: 1px solid var(--line); }
+.ops-review-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 7px; }
+.ops-review-values > div { padding: 7px 10px; border-radius: 8px; background: var(--bg-page); }
+.ops-review-values dt { color: var(--muted); }
+.ops-review-values dd { margin: 1px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 970px) {
   .ops-resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

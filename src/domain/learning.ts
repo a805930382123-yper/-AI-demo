@@ -1,5 +1,7 @@
 import type { BusinessState } from './businessState';
+import { simulationDay } from './dates.ts';
 import type { LearningCommand } from './events';
+import { dateAfter } from './purchasePlanning.ts';
 import type { Evaluation, Memory, StoreLedger, Task } from './types';
 
 export function trialEvaluation(ledger: StoreLedger, task: Task, now: number): Evaluation {
@@ -23,6 +25,47 @@ export function trialEvaluation(ledger: StoreLedger, task: Task, now: number): E
     evidenceRefs: [task.taskId, ...receipts.map(row => row.receiptId), ...sales.map(row => row.eventId)],
     trial: valid ? { received, sold, remaining: received - sold, revenueCents, grossProfitCents: revenueCents - Math.round(sold * unitCostCents),
       remainingCostCents: Math.round((received - sold) * unitCostCents), sellThrough } : undefined };
+}
+
+export function promotionEvaluation(ledger: StoreLedger, task: Task, now: number): Evaluation {
+  const saved = ledger.evaluations.find(row => row.taskId === task.taskId);
+  if (saved) return saved;
+  const { skuId, startedAt, completedAt, startingUnits, baselineUnits, endingUnits: snapshot } = task.payload;
+  const start = typeof startedAt === 'number' ? startedAt : null;
+  const completed = task.status === 'completed' && typeof completedAt === 'number';
+  const end = completed ? completedAt : now;
+  const during = (time: number) => start !== null && time >= start && time <= end;
+  const stock = ledger.inventory.find(row => row.skuId === skuId)?.total;
+  const endingUnits = completed ? snapshot : stock?.quality === 'effective' || stock?.quality === 'estimated' ? stock.quantity : null;
+  const sales = ledger.sales.filter(row => row.promotionTaskId === task.taskId);
+  const startDay = start === null ? undefined : simulationDay(start);
+  const baselineStart = startDay && dateAfter(startDay, -7);
+  const baseline = startDay && baselineStart ? ledger.sales.filter(row => row.skuId === skuId && row.date >= baselineStart && row.date < startDay) : [];
+  const receipts = ledger.receipts.filter(row => during(row.receivedAt) && row.lines.some(line => line.skuId === skuId));
+  const orders = ledger.orders.filter(row => row.status !== 'cancelled' && during(row.confirmedAt) && row.lines.some(line => line.skuId === skuId));
+  const receivedUnits = receipts.reduce((total, row) => total + row.lines.filter(line => line.skuId === skuId).reduce((sum, line) => sum + line.units, 0), 0);
+  const addedPurchaseCents = orders.flatMap(row => row.lines).filter(line => line.skuId === skuId)
+    .reduce((total, line) => total + Math.round((line.units - line.cancelledUnits) * line.packPriceCents / line.packSize), 0);
+  const sold = sales.reduce((sum, row) => sum + row.units, 0);
+  const revenueCents = sales.reduce((sum, row) => sum + row.revenueCents, 0);
+  const costCents = sales.reduce((sum, row) => sum + (row.costCents ?? 0), 0);
+  const promotion = start !== null && typeof baselineUnits === 'number' && typeof startingUnits === 'number' && typeof endingUnits === 'number' &&
+    sold > 0 && sales.every(row => row.costCents !== undefined) ? {
+      baselineUnits, sold, unitChange: sold - baselineUnits, growthRate: baselineUnits > 0 ? (sold - baselineUnits) / baselineUnits : null,
+      startingUnits, endingUnits, inventoryChange: endingUnits - startingUnits,
+      inventoryDecreaseRate: startingUnits > 0 ? (startingUnits - endingUnits) / startingUnits : null,
+      receivedUnits, stockAdjustmentUnits: endingUnits - startingUnits + sold - receivedUnits,
+      revenueCents, costCents, grossProfitCents: revenueCents - costCents, addedPurchaseCents,
+    } : undefined;
+  const status = start === null ? 'insufficient' : !completed || now < task.dueAt ? 'observing' :
+    completedAt >= task.dueAt && promotion ? 'ready' : 'insufficient';
+  return { evaluationId: `evaluation-${task.taskId}`, storeId: task.storeId, taskId: task.taskId,
+    planId: typeof task.payload.planId === 'string' ? task.payload.planId : undefined,
+    metricDefinition: '促销效果按开始前 7 个自然日的销量、活动期间实际成交和已售商品成本计算',
+    observationWindow: { startsAt: start ?? task.createdAt, endsAt: completed ? completedAt : task.dueAt }, actual: promotion?.growthRate ?? null, status,
+    evidenceRefs: [task.taskId, ...task.resultRefs, ...baseline.map(row => row.eventId), ...sales.map(row => row.eventId),
+      ...receipts.map(row => row.receiptId), ...orders.map(row => row.orderId)],
+    promotion };
 }
 
 export function changeLearning(ledger: StoreLedger, state: BusinessState, command: LearningCommand, eventId: string):
@@ -51,14 +94,16 @@ export function changeLearning(ledger: StoreLedger, state: BusinessState, comman
       trialCapacityBySku: { ...ledger.store.constraints.trialCapacityBySku, [product.skuId]: command.capacity },
       trialBudgetCentsBySku: { ...ledger.store.constraints.trialBudgetCentsBySku, [product.skuId]: command.budgetCents } } } }, signalId);
   }
-  if (command.type === 'review-trial') {
-    const task = ledger.tasks.find(row => row.taskId === command.taskId && row.type === 'trial');
-    if (!task) return { reason: '请选择本店的试卖任务。' };
-    const evaluation = trialEvaluation(ledger, task, now);
-    if (evaluation.status !== 'ready') return { reason: '试卖数据尚未满足复盘条件，或该任务已复盘。' };
+  if (command.type === 'review-trial' || command.type === 'review-promotion') {
+    const trial = command.type === 'review-trial';
+    const label = trial ? '试卖' : '促销';
+    const task = ledger.tasks.find(row => row.taskId === command.taskId && row.type === (trial ? 'trial' : 'promotion'));
+    if (!task) return { reason: `请选择本店的${label}任务。` };
+    const evaluation = (trial ? trialEvaluation : promotionEvaluation)(ledger, task, now);
+    if (evaluation.status !== 'ready') return { reason: `${label}数据尚未满足复盘条件，或该任务已复盘。` };
     const plan = state.plans.find(row => row.planId === task.payload.planId && row.revision === task.payload.planRevision);
     const resource = state.resources.find(row => row.resourceId === plan?.resourceId);
-    return apply({ evaluations: [...ledger.evaluations, { ...evaluation, status: 'evaluated', expected: resource?.sellThroughTarget,
+    return apply({ evaluations: [...ledger.evaluations, { ...evaluation, status: 'evaluated', ...(trial && { expected: resource?.sellThroughTarget }),
       evidenceRefs: [...evaluation.evidenceRefs, eventId] }] }, task.taskId, evaluation.evaluationId);
   }
   const maxPacks = command.maxPacks;
@@ -67,7 +112,7 @@ export function changeLearning(ledger: StoreLedger, state: BusinessState, comman
     return { reason: '请填写首次新品试卖的整数箱数上限。' };
   }
   if (command.type === 'propose-trial-memory') {
-    if (command.evaluationId && !ledger.evaluations.some(row => row.evaluationId === command.evaluationId)) return { reason: '找不到该门店复盘。' };
+    if (command.evaluationId && !ledger.evaluations.some(row => row.evaluationId === command.evaluationId && row.trial)) return { reason: '找不到该门店试卖复盘。' };
     const memory: Memory = { memoryId: 'memory-' + eventId, storeId: command.storeId, scope: 'first_trial', key: 'max_packs',
       value: maxPacks!, sourceRefs: [eventId, ...(command.evaluationId ? [command.evaluationId] : [])], status: 'candidate', priority: 1, version: 1 };
     return apply({ memories: [...ledger.memories, memory] }, memory.memoryId);

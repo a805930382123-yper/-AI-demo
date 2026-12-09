@@ -68,7 +68,7 @@ function parseOperationsCommand(input: Record<string, unknown>, business: Busine
     (action === 'confirm' || action === 'correct' || action === 'withdraw') && (maxPacks === undefined || typeof maxPacks === 'number')) {
     return { ...base, type, memoryId, version, action, maxPacks };
   }
-  if (type === 'review-trial' && typeof taskId === 'string') return { ...base, type, taskId };
+  if ((type === 'review-trial' || type === 'review-promotion') && typeof taskId === 'string') return { ...base, type, taskId };
   return null;
 }
 
@@ -78,6 +78,7 @@ function parseFulfillmentCommand(input: Record<string, unknown>, business: Busin
   const { type } = input;
   const base = { storeId, commandId };
   if (type === 'schedule-s05') return { ...base, type };
+  if (type === 'schedule-s08' && typeof input.taskId === 'string') return { ...base, type, taskId: input.taskId };
   if ((type === 'start-task' || type === 'complete-task' || type === 'record-task-feedback') && typeof input.taskId === 'string') {
     const task = { ...base, taskId: input.taskId };
     if (type === 'start-task') return { ...task, type };
@@ -86,9 +87,11 @@ function parseFulfillmentCommand(input: Record<string, unknown>, business: Busin
     }
     if (type === 'record-task-feedback' && typeof input.note === 'string') return { ...task, type, note: input.note };
   }
-  if (type === 'record-sale' && typeof input.saleId === 'string' && typeof input.units === 'number') {
+  if (type === 'record-sale' && typeof input.saleId === 'string' && typeof input.units === 'number' &&
+    (input.unitPriceCents === undefined || typeof input.unitPriceCents === 'number')) {
     const skuId = business.products.find(row => row.skuId === input.skuId)?.skuId;
-    if (skuId) return { ...base, type, skuId, saleId: input.saleId, units: input.units };
+    if (skuId) return { ...base, type, skuId, saleId: input.saleId, units: input.units,
+      ...(input.unitPriceCents !== undefined && { unitPriceCents: input.unitPriceCents }) };
   }
   if (typeof input.orderId !== 'string') return null;
   const order = { ...base, orderId: input.orderId };

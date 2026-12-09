@@ -21,3 +21,8 @@
 .task-action-grid button { position: relative; min-height: 82px; display: grid; gap: 7px; place-content: center; justify-items: center; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; background: var(--bg-card); font-size: 12px; font-weight: 700; }
 .task-action-grid svg { color: var(--brand-red); }
 .task-action-grid .task-action-count { position: absolute; top: 7px; right: 7px; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--brand-red-deep); color: #fff; font-size: 10px; line-height: 16px; }
+.promotion-task { display: grid; justify-items: start; gap: 7px; padding: 12px; }
+.promotion-task h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 15px; }
+.promotion-task p, .promotion-review p { line-height: 1.55; }
+.promotion-review .r5-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.promotion-review .r5-metrics dd { font-variant-numeric: tabular-nums; }

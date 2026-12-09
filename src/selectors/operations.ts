@@ -1,8 +1,9 @@
 import type { BusinessState } from '../domain/businessState';
-import { simulationDay } from '../domain/dates.ts';
-import { canReconsiderPlatformPlan, latestResourcePlan } from '../domain/platform.ts';
+import { resolveUpcomingHoliday, simulationDay } from '../domain/dates.ts';
+import { canReconsiderPlatformPlan, latestResourcePlan, matchResource } from '../domain/platform.ts';
 import { coordinatePurchase, dateAfter } from '../domain/purchasePlanning.ts';
-import type { Issue, PlatformMatch, PlatformPlan, PlatformResource, PurchaseCalculation, PurchaseLine, Recommendation, StoreId, StoreLedger } from '../domain/types';
+import { peerBenchmark } from '../domain/trialContext.ts';
+import type { Issue, PlatformMatch, PlatformPlan, PlatformResource, Product, PurchaseCalculation, PurchaseLine, Recommendation, StoreId, StoreLedger } from '../domain/types';
 
 const problemLabels: Record<string, string> = {
   'stock-shortage': '缺货风险', 'stock-anomaly': '账实异常', 'stock-difference': '账实差异', 'verify-stock': '库存待核验',
@@ -15,6 +16,86 @@ type PlatformAlert = {
 };
 export type OperatingSegment = 'onboarding' | 'risk' | 'active' | 'dormant';
 export type OperationsWindow = 7 | 28;
+export type OperatingOpportunityKind = 'inventory' | 'new-product' | 'holiday' | 'replenish';
+
+type OpportunityStore = { storeId: StoreId; name: string; detail: string; issueId?: string };
+export type OperatingOpportunity = {
+  kind: OperatingOpportunityKind;
+  product: Product;
+  stores: OpportunityStore[];
+  resource?: PlatformResource;
+  eligibleStores: StoreId[];
+  plan?: PlatformPlan;
+};
+
+export function selectOperatingOpportunities(state: BusinessState): OperatingOpportunity[] {
+  const now = state.clock.now;
+  const today = simulationDay(now);
+  const holiday = resolveUpcomingHoliday(now);
+  const stores = state.stores.filter(({ store }) => store.authorization.includes('operations') && store.authorization.includes('ledger'));
+  const available = (resource: PlatformResource) => resource.status === 'available' &&
+    (!resource.start || resource.start <= today) && (!resource.end || resource.end >= today);
+  const results: OperatingOpportunity[] = [];
+
+  for (const product of state.products) {
+    const { skuId, categoryId, retailUnit } = product;
+    const resources = state.resources.filter(row => row.skuIds.includes(skuId));
+    const supply = resources.filter(row => !row.initialPacks && !row.expansion && available(row));
+    const trialResources = resources.filter(row => row.initialPacks && row.skuIds[0] === skuId);
+    const trial = trialResources.find(available) ?? trialResources[0];
+    const resourceByKind = {
+      inventory: resources.find(row => row.expansion === 'P2' && row.skuIds[0] === skuId && available(row)),
+      'new-product': trial && available(trial) ? trial : undefined,
+      holiday: supply.find(row => row.start && row.end && holiday && row.start <= holiday.end && row.end >= holiday.start),
+      replenish: supply.find(row => !row.start && !row.end),
+    };
+    const byKind: Record<OperatingOpportunityKind, OpportunityStore[]> = {
+      inventory: [], 'new-product': [], holiday: [], replenish: [],
+    };
+
+    for (const ledger of stores) {
+      const { storeId, name, format, authorization } = ledger.store;
+      const issues = ledger.issues.filter(row => row.skuId === skuId && row.status !== 'resolved' && row.status !== 'excluded');
+      const slow = issues.find(row => row.type === 'slow-stock');
+      if (slow) byKind.inventory.push({ storeId, name, detail: slow.detail, issueId: slow.issueId });
+      if (!authorization.includes('purchase')) continue;
+
+      const demand = ledger.recommendations.filter(row => row.skuId === skuId && row.status === 'pending' &&
+        row.validUntil > now && row.confidence !== 'pending' && (row.purchase?.netUnits ?? 0) > 0);
+      const daily = demand.find(row => row.type === 'replenish');
+      const shortage = issues.find(row => row.type === 'stock-shortage');
+      if (daily || shortage) byKind.replenish.push({ storeId, name, issueId: shortage?.issueId, detail: daily ?
+        `日常补货还缺 ${daily.purchase!.netUnits} ${retailUnit}` : shortage!.detail });
+
+      const seasonal = holiday && state.seasonalForecasts.find(row => row.storeId === storeId && row.skuId === skuId &&
+        row.days[0]?.date === holiday.start && row.days.at(-1)?.date === holiday.end && row.days.some(day => day.date >= today));
+      const holidayDemand = seasonal && demand.find(row => row.type === 'holiday' && row.payload.forecastId === seasonal.forecastId);
+      if (holidayDemand) byKind.holiday.push({ storeId, name, issueId: shortage?.issueId,
+        detail: `${holiday.name}备货还缺 ${holidayDemand.purchase!.netUnits} ${retailUnit}` });
+
+      const assortment = ledger.assortment.find(row => row.skuId === skuId)?.status;
+      if (!ledger.assortmentComplete || assortment === 'active' || assortment === 'trial' || assortment === 'historical') continue;
+      const signals = ledger.demandSignals.filter(row => row.confirmed && row.observedAt <= now && row.categoryId === categoryId &&
+        (row.skuId === skuId || (!row.skuId && trial && !trial.requiresSkuDemand)));
+      if (!signals.length) continue;
+      const benchmark = peerBenchmark(state, skuId, format);
+      if (benchmark.median !== null && benchmark.median > 0) byKind['new-product'].push({ storeId, name,
+        detail: `${signals.length} 次顾客需求 · ${benchmark.operated.length}/${benchmark.total} 家同业参照样本经营，周销中位数 ${benchmark.median} ${retailUnit}` });
+    }
+
+    for (const kind of Object.keys(byKind) as OperatingOpportunityKind[]) {
+      const demand = byKind[kind];
+      if (!demand.length) continue;
+      const resource = resourceByKind[kind];
+      const campaign = resource && (kind === 'inventory' || kind === 'new-product');
+      const eligibleStores = campaign ? matchResource(state, resource).filter(row => row.status === 'eligible' &&
+        demand.some(store => store.storeId === row.storeId)).map(row => row.storeId) : [];
+      results.push({ kind, product, stores: demand, resource, eligibleStores,
+        plan: campaign ? latestResourcePlan(state.plans, resource.resourceId) : undefined });
+    }
+  }
+  return results;
+}
 
 export function platformStorePlans(state: BusinessState, ledger: StoreLedger) {
   if (!ledger.store.authorization.includes('operations')) return [];
@@ -35,7 +116,8 @@ export function platformMatchDetails(state: BusinessState, resource: PlatformRes
     const { authorization } = store;
     const storeName = authorization.length ? store.name : '未授权门店';
     const canSeeFacts = authorization.includes('operations') && authorization.includes('ledger');
-    if (canSeeFacts && (!resource.initialPacks || authorization.includes('purchase'))) return { ...row, storeName };
+    if (canSeeFacts && (!resource.initialPacks || authorization.includes('purchase'))) return { ...row, storeName,
+      reason: row.reason.replace('可预览 P2 促销与陈列活动。', '可安排促销与陈列活动。') };
     const showPending = row.status === 'pending' && authorization.includes('onboarding');
     const redacted: PlatformMatch = { storeId: row.storeId, status: showPending ? 'pending' : 'excluded', evidenceRefs: [],
       reason: showPending ? '建档条件待核验。' : canSeeFacts ? '门店未授权采购明细。' : '门店未授权经营明细。' };
